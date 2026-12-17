@@ -63,3 +63,6 @@ Thumbs.db
 *.xlsx
 *.docx
 *.csv
+
+# Documentacion
+API-SIDH.md
