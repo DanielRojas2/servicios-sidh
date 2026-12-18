@@ -51,3 +51,11 @@ class EstadoCivilEnum(StrEnum):
     DIVORCIADO = "DIVORCIADO"
     VIUDO = "VIUDO"
     CONCUBINO = "CONCUBINO"
+
+
+class TipoMovimientoEnum(StrEnum):
+    """Clasificación de cada fila dentro de una Parte Diaria."""
+
+    LLEGO = "LLEGO"
+    SALIO = "SALIO"
+    PERMANECE = "PERMANECE"

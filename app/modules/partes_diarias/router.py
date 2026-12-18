@@ -1,13 +1,14 @@
-"""Endpoints FastAPI para Partes Diarias y Resumen Diario."""
+"""Endpoints FastAPI Maestro-Detalle para Partes Diarias, S/M y Respaldo."""
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.enums import RolEnum
 from app.core.rbac import CurrentUser, require_roles
+from app.core.storage import FileStorageProtocol, LocalFileStorage
 from app.modules.auditoria.repository import AuditoriaRepositoryProtocol
 from app.modules.auth.router import get_auditoria_repository
 from app.modules.catalogos.repository import CatalogosRepositoryProtocol
@@ -25,8 +26,8 @@ from app.modules.partes_diarias.repository import (
 from app.modules.partes_diarias.schemas import (
     ParteDiariaCreate,
     ParteDiariaResponse,
-    ParteDiariaSalidaRequest,
     ResumenDiarioResponse,
+    VerificacionRespaldoResponse,
 )
 from app.modules.partes_diarias.service import PartesDiariasService
 
@@ -39,6 +40,10 @@ def get_partes_diarias_repository(
     return SqlAlchemyPartesDiariasRepository(db)
 
 
+def get_file_storage() -> FileStorageProtocol:
+    return LocalFileStorage()
+
+
 def get_partes_diarias_service(
     partes_repo: PartesDiariasRepositoryProtocol = Depends(get_partes_diarias_repository),
     hab_repo: HabitacionesRepositoryProtocol = Depends(get_habitaciones_repository),
@@ -46,6 +51,7 @@ def get_partes_diarias_service(
     dep_repo: DependientesRepositoryProtocol = Depends(get_dependientes_repository),
     cat_repo: CatalogosRepositoryProtocol = Depends(get_catalogos_repository),
     audit_repo: AuditoriaRepositoryProtocol = Depends(get_auditoria_repository),
+    storage: FileStorageProtocol = Depends(get_file_storage),
 ) -> PartesDiariasService:
     return PartesDiariasService(
         partes_repo=partes_repo,
@@ -54,6 +60,7 @@ def get_partes_diarias_service(
         dep_repo=dep_repo,
         cat_repo=cat_repo,
         audit_repo=audit_repo,
+        storage=storage,
     )
 
 
@@ -61,9 +68,9 @@ def get_partes_diarias_service(
     "",
     response_model=ParteDiariaResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Registrar ingreso de huésped en Parte Diaria",
+    summary="Cargar Parte Diaria completa (detalles en lote o Sin Movimiento S/M)",
 )
-def registrar_ingreso(
+def registrar_parte_diaria(
     payload: ParteDiariaCreate,
     request: Request,
     current_user: CurrentUser = Depends(
@@ -72,39 +79,56 @@ def registrar_ingreso(
     service: PartesDiariasService = Depends(get_partes_diarias_service),
 ):
     ip = request.client.host if request.client else None
-    return service.registrar_ingreso(payload=payload, current_user=current_user, ip_origen=ip)
+    return service.registrar_parte_diaria(payload=payload, current_user=current_user, ip_origen=ip)
 
 
-@router.patch(
-    "/{parte_id}/salida",
+@router.post(
+    "/{parte_id}/respaldo",
     response_model=ParteDiariaResponse,
-    summary="Registrar salida de huésped",
+    summary="Adjuntar respaldo único e inmutable (JPG, PNG, WEBP, PDF) con validación SHA-256/HMAC",
 )
-def registrar_salida(
+async def cargar_respaldo(
     parte_id: int,
-    payload: ParteDiariaSalidaRequest,
     request: Request,
+    file: UploadFile = File(...),
     current_user: CurrentUser = Depends(
         require_roles(RolEnum.DEPENDIENTE, RolEnum.GERENTE_PROPIETARIO)
     ),
     service: PartesDiariasService = Depends(get_partes_diarias_service),
 ):
+    content = await file.read()
     ip = request.client.host if request.client else None
-    return service.registrar_salida(
-        parte_id=parte_id, payload=payload, current_user=current_user, ip_origen=ip
+    return service.cargar_respaldo(
+        parte_id=parte_id,
+        content=content,
+        filename=file.filename,
+        current_user=current_user,
+        ip_origen=ip,
     )
+
+
+@router.get(
+    "/{parte_id}/verificar-respaldo",
+    response_model=VerificacionRespaldoResponse,
+    summary="Verificar integridad criptográfica (SHA-256 + HMAC + metadatos) del respaldo",
+)
+def verificar_respaldo(
+    parte_id: int,
+    current_user: CurrentUser = Depends(require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO)),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    return service.verificar_respaldo(parte_id=parte_id, current_user=current_user)
 
 
 @router.get(
     "",
     response_model=list[ParteDiariaResponse],
-    summary="Consultar registros de Partes Diarias (con aislamiento por rol)",
+    summary="Listar Partes Diarias con sus detalles (aislamiento por rol)",
 )
 def list_partes_diarias(
     establecimiento_id: int | None = None,
-    fecha_ingreso: date | None = None,
-    id_nacionalidad: int | None = None,
-    procedencia: str | None = None,
+    fecha: date | None = None,
+    sin_movimiento: bool | None = None,
     current_user: CurrentUser = Depends(
         require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE)
     ),
@@ -113,20 +137,19 @@ def list_partes_diarias(
     return service.list_partes(
         current_user=current_user,
         establecimiento_id=establecimiento_id,
-        fecha_ingreso=fecha_ingreso,
-        id_nacionalidad=id_nacionalidad,
-        procedencia=procedencia,
+        fecha=fecha,
+        sin_movimiento=sin_movimiento,
     )
 
 
 @router.get(
     "/resumen-diario",
     response_model=ResumenDiarioResponse,
-    summary="Reporte diario (Llegaron, Salieron, Permanecen)",
+    summary="Resumen diario del formulario físico (Llegaron, Salieron, Permanecen o S/M)",
 )
 def resumen_diario(
     fecha: date,
-    establecimiento_id: int | None = None,
+    establecimiento_id: int,
     current_user: CurrentUser = Depends(
         require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE)
     ),
@@ -137,3 +160,18 @@ def resumen_diario(
         fecha=fecha,
         establecimiento_id=establecimiento_id,
     )
+
+
+@router.get(
+    "/{parte_id}",
+    response_model=ParteDiariaResponse,
+    summary="Obtener detalle completo de una Parte Diaria",
+)
+def get_parte_diaria(
+    parte_id: int,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    return service.get_parte_diaria(parte_id=parte_id, current_user=current_user)

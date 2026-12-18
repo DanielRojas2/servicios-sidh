@@ -9,6 +9,7 @@ from app.core.enums import (
     EstadoEstablecimientoEnum,
     EstadoUsuarioEnum,
     RolEnum,
+    TipoMovimientoEnum,
 )
 
 
@@ -129,22 +130,39 @@ class FakeDependiente:
 
 
 @dataclass(slots=True)
+class FakeParteDiariaDetalle:
+    id: int
+    id_partediaria: int
+    tipo_movimiento: TipoMovimientoEnum
+    nombre_completo: str
+    hora_movimiento: time | None = None
+    procedencia: str | None = None
+    nro_ci_pasaporte: str | None = None
+    edad: int | None = None
+    estado_civil: EstadoCivilEnum | None = None
+    id_habitacionestablecimiento: int | None = None
+    id_nacionalidad: int | None = None
+    id_profesion: int | None = None
+
+
+@dataclass(slots=True)
 class FakeParteDiaria:
     id: int
-    nombre_completo: str
-    procedencia: str | None
-    nro_ci_pasaporte: str
-    edad: int
-    estado_civil: EstadoCivilEnum
-    id_habitacionestablecimiento: int
-    id_nacionalidad: int
-    id_profesion: int
-    fecha_ingreso: date
-    hora_ingreso: time
+    id_establecimiento: int
+    fecha: date
+    sin_movimiento: bool
     registrado_por: int
-    fecha_salida: date | None = None
-    hora_salida: time | None = None
+    observaciones: str | None = None
+    respaldo: str | None = None
+    respaldo_nombre_original: str | None = None
+    respaldo_mime_type: str | None = None
+    respaldo_tamano_bytes: int | None = None
+    respaldo_sha256: str | None = None
+    respaldo_hmac: str | None = None
+    respaldo_metadatos: dict[str, Any] | None = None
     creado_en: datetime = field(default_factory=lambda: datetime.now(UTC))
+    actualizado_en: datetime = field(default_factory=lambda: datetime.now(UTC))
+    detalles: list[FakeParteDiariaDetalle] = field(default_factory=list)
 
 
 class FakeAuditoriaRepository:
@@ -602,51 +620,85 @@ class FakeDependientesRepository:
         return [d for d in self.dependientes.values() if d.id_establecimiento in allowed]
 
 
-class FakePartesDiariasRepository:
-    __slots__ = ("partes", "_hab_repo", "_seq")
+class FakeFileStorage:
+    """Almacenamiento de respaldos en memoria (sin disco, optimizado para pruebas)."""
 
-    def __init__(self, hab_repo: FakeHabitacionesRepository) -> None:
-        self.partes: dict[int, FakeParteDiaria] = {}
-        self._hab_repo = hab_repo
+    __slots__ = ("files", "_seq")
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
         self._seq = 0
+
+    def save(self, *, content: bytes, extension: str, subdir: str) -> str:
+        self._seq += 1
+        key = f"{subdir}/fake_{self._seq}{extension}"
+        self.files[key] = content
+        return key
+
+    def read(self, storage_key: str) -> bytes | None:
+        return self.files.get(storage_key)
+
+    def delete(self, storage_key: str) -> None:
+        self.files.pop(storage_key, None)
+
+
+class FakePartesDiariasRepository:
+    __slots__ = ("partes", "_seq_p", "_seq_d")
+
+    def __init__(self) -> None:
+        self.partes: dict[int, FakeParteDiaria] = {}
+        self._seq_p = 0
+        self._seq_d = 0
 
     def get_by_id(self, parte_id: int) -> FakeParteDiaria | None:
         return self.partes.get(parte_id)
 
-    def create_parte(
+    def get_by_establecimiento_y_fecha(
+        self, *, id_establecimiento: int, fecha: date
+    ) -> FakeParteDiaria | None:
+        for p in self.partes.values():
+            if p.id_establecimiento == id_establecimiento and p.fecha == fecha:
+                return p
+        return None
+
+    def exists_respaldo_sha256(self, sha256: str) -> bool:
+        return any(p.respaldo_sha256 == sha256 for p in self.partes.values())
+
+    def create_parte_con_detalles(
         self,
         *,
-        nombre_completo: str,
-        procedencia: str | None,
-        nro_ci_pasaporte: str,
-        edad: int,
-        estado_civil: EstadoCivilEnum,
-        id_habitacionestablecimiento: int,
-        id_nacionalidad: int,
-        id_profesion: int,
-        fecha_ingreso: date,
-        hora_ingreso: time,
+        id_establecimiento: int,
+        fecha: date,
+        sin_movimiento: bool,
+        observaciones: str | None,
         registrado_por: int,
+        detalles_data: list[dict[str, Any]],
     ) -> FakeParteDiaria:
-        self._seq += 1
+        self._seq_p += 1
+        detalles: list[FakeParteDiariaDetalle] = []
+        for item in detalles_data:
+            self._seq_d += 1
+            detalles.append(
+                FakeParteDiariaDetalle(
+                    id=self._seq_d,
+                    id_partediaria=self._seq_p,
+                    **item,
+                )
+            )
         p = FakeParteDiaria(
-            id=self._seq,
-            nombre_completo=nombre_completo,
-            procedencia=procedencia,
-            nro_ci_pasaporte=nro_ci_pasaporte,
-            edad=edad,
-            estado_civil=estado_civil,
-            id_habitacionestablecimiento=id_habitacionestablecimiento,
-            id_nacionalidad=id_nacionalidad,
-            id_profesion=id_profesion,
-            fecha_ingreso=fecha_ingreso,
-            hora_ingreso=hora_ingreso,
+            id=self._seq_p,
+            id_establecimiento=id_establecimiento,
+            fecha=fecha,
+            sin_movimiento=sin_movimiento,
+            observaciones=observaciones,
             registrado_por=registrado_por,
+            detalles=detalles,
         )
         self.partes[p.id] = p
         return p
 
     def save_parte(self, parte: FakeParteDiaria) -> FakeParteDiaria:
+        parte.actualizado_en = datetime.now(UTC)
         self.partes[parte.id] = parte
         return parte
 
@@ -654,23 +706,15 @@ class FakePartesDiariasRepository:
         self,
         *,
         establecimiento_ids: list[int] | None = None,
-        fecha_ingreso: date | None = None,
-        id_nacionalidad: int | None = None,
-        procedencia: str | None = None,
+        fecha: date | None = None,
+        sin_movimiento: bool | None = None,
     ) -> list[FakeParteDiaria]:
         res = list(self.partes.values())
         if establecimiento_ids is not None:
             allowed = set(establecimiento_ids)
-            filtered = []
-            for p in res:
-                he = self._hab_repo.get_habitacion_establecimiento(p.id_habitacionestablecimiento)
-                if he is not None and he.id_establecimiento in allowed:
-                    filtered.append(p)
-            res = filtered
-        if fecha_ingreso is not None:
-            res = [p for p in res if p.fecha_ingreso == fecha_ingreso]
-        if id_nacionalidad is not None:
-            res = [p for p in res if p.id_nacionalidad == id_nacionalidad]
-        if procedencia is not None:
-            res = [p for p in res if p.procedencia == procedencia]
+            res = [p for p in res if p.id_establecimiento in allowed]
+        if fecha is not None:
+            res = [p for p in res if p.fecha == fecha]
+        if sin_movimiento is not None:
+            res = [p for p in res if p.sin_movimiento == sin_movimiento]
         return res

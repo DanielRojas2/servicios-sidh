@@ -1,14 +1,29 @@
-"""Servicio de Partes Diarias con reglas de procedencia, anti-BOLA y resumen diario."""
+"""Servicio Maestro-Detalle de Partes Diarias con S/M, respaldo único e integridad HMAC."""
 
 import unicodedata
 from datetime import date, datetime
 from typing import Any
 
 from app.core.config import get_settings
-from app.core.enums import DepartamentoBoliviaEnum, EstadoEstablecimientoEnum, RolEnum
-from app.core.exceptions import AuthorizationError, BusinessRuleError, NotFoundError
+from app.core.enums import (
+    DepartamentoBoliviaEnum,
+    EstadoEstablecimientoEnum,
+    RolEnum,
+    TipoMovimientoEnum,
+)
+from app.core.exceptions import (
+    AuthorizationError,
+    BusinessRuleError,
+    ConflictError,
+    NotFoundError,
+)
 from app.core.rbac import CurrentUser
 from app.core.security import mask_pii
+from app.core.storage import (
+    FileStorageProtocol,
+    validate_respaldo_file,
+    verify_respaldo_integrity,
+)
 from app.modules.auditoria.repository import AuditoriaRepositoryProtocol
 from app.modules.catalogos.repository import CatalogosRepositoryProtocol
 from app.modules.dependientes.repository import DependientesRepositoryProtocol
@@ -17,9 +32,9 @@ from app.modules.habitaciones.repository import HabitacionesRepositoryProtocol
 from app.modules.partes_diarias.repository import PartesDiariasRepositoryProtocol
 from app.modules.partes_diarias.schemas import (
     ParteDiariaCreate,
-    ParteDiariaResponse,
-    ParteDiariaSalidaRequest,
+    ParteDiariaDetalleResponse,
     ResumenDiarioResponse,
+    VerificacionRespaldoResponse,
 )
 
 
@@ -38,10 +53,9 @@ def normalizar_y_validar_procedencia(
     *, procedencia: str | None, nacionalidad_nombre: str, nacionalidad_codigo: str
 ) -> str | None:
     """Regla de procedencia flexible:
-    - Campo opcional (None permitido para cualquier nacionalidad).
-    - Si la nacionalidad es Bolivia (BOL) y se envía valor, debe pertenecer al ENUM de
-      los 9 departamentos de Bolivia.
-    - Si es extranjero, campo abierto opcional (se conserva el texto ingresado o None).
+    - Opcional (None permitido para cualquier nacionalidad).
+    - Si es Bolivia (BOL) y se envía valor, debe pertenecer al ENUM de los 9 departamentos.
+    - Si es extranjero, campo de texto abierto opcional.
     """
     if procedencia is None:
         return None
@@ -73,6 +87,7 @@ class PartesDiariasService:
         dep_repo: DependientesRepositoryProtocol,
         cat_repo: CatalogosRepositoryProtocol,
         audit_repo: AuditoriaRepositoryProtocol,
+        storage: FileStorageProtocol,
     ):
         self._partes_repo = partes_repo
         self._hab_repo = hab_repo
@@ -80,9 +95,9 @@ class PartesDiariasService:
         self._dep_repo = dep_repo
         self._cat_repo = cat_repo
         self._audit_repo = audit_repo
+        self._storage = storage
 
     def _authorized_establecimiento_ids(self, current_user: CurrentUser) -> list[int] | None:
-        """Devuelve None para ADMIN (acceso global), o la lista de IDs permitidos para el rol."""
         if current_user.rol == RolEnum.ADMIN:
             return None
         if current_user.rol == RolEnum.GERENTE_PROPIETARIO:
@@ -97,131 +112,248 @@ class PartesDiariasService:
             return [dep.id_establecimiento]
         raise AuthorizationError("Rol no autorizado.")
 
-    def registrar_ingreso(
+    def _assert_establecimiento_access(
+        self, *, id_establecimiento: int, current_user: CurrentUser
+    ) -> None:
+        allowed_ids = self._authorized_establecimiento_ids(current_user)
+        if allowed_ids is not None and id_establecimiento not in allowed_ids:
+            raise AuthorizationError(
+                "No tiene autorización para operar sobre este establecimiento."
+            )
+
+    def registrar_parte_diaria(
         self,
         *,
         payload: ParteDiariaCreate,
         current_user: CurrentUser,
         ip_origen: str | None = None,
     ) -> Any:
-        hab_est = self._hab_repo.get_habitacion_establecimiento(
-            payload.id_habitacionestablecimiento
+        self._assert_establecimiento_access(
+            id_establecimiento=payload.id_establecimiento, current_user=current_user
         )
-        if hab_est is None:
-            raise NotFoundError("La habitación del establecimiento especificada no existe.")
-
-        allowed_ids = self._authorized_establecimiento_ids(current_user)
-        if allowed_ids is not None and hab_est.id_establecimiento not in allowed_ids:
-            raise AuthorizationError(
-                "No tiene autorización para registrar partes diarias en este establecimiento."
-            )
-
-        est = self._est_repo.get_establecimiento(hab_est.id_establecimiento)
-        if est is None or est.estado != EstadoEstablecimientoEnum.APROBADO:
+        est = self._est_repo.get_establecimiento(payload.id_establecimiento)
+        if est is None:
+            raise NotFoundError("Establecimiento no encontrado.")
+        if est.estado != EstadoEstablecimientoEnum.APROBADO:
             raise BusinessRuleError(
                 "Solo los establecimientos aprobados pueden registrar partes diarias."
             )
 
-        nacionalidad = self._cat_repo.get_nacionalidad(payload.id_nacionalidad)
-        if nacionalidad is None:
-            raise NotFoundError("La nacionalidad seleccionada no existe.")
-
-        profesion = self._cat_repo.get_profesion(payload.id_profesion)
-        if profesion is None:
-            raise NotFoundError("La profesión seleccionada no existe.")
-
-        procedencia_validada = normalizar_y_validar_procedencia(
-            procedencia=payload.procedencia,
-            nacionalidad_nombre=nacionalidad.nacionalidad,
-            nacionalidad_codigo=nacionalidad.codificacion,
-        )
-
         now_bo = datetime.now(get_settings().tz)
-        fecha_ing = payload.fecha_ingreso or now_bo.date()
-        hora_ing = payload.hora_ingreso or now_bo.time().replace(microsecond=0)
+        fecha_parte = payload.fecha or now_bo.date()
 
-        parte = self._partes_repo.create_parte(
-            nombre_completo=payload.nombre_completo,
-            procedencia=procedencia_validada,
-            nro_ci_pasaporte=payload.nro_ci_pasaporte,
-            edad=payload.edad,
-            estado_civil=payload.estado_civil,
-            id_habitacionestablecimiento=payload.id_habitacionestablecimiento,
-            id_nacionalidad=payload.id_nacionalidad,
-            id_profesion=payload.id_profesion,
-            fecha_ingreso=fecha_ing,
-            hora_ingreso=hora_ing,
+        existente = self._partes_repo.get_by_establecimiento_y_fecha(
+            id_establecimiento=payload.id_establecimiento,
+            fecha=fecha_parte,
+        )
+        if existente is not None:
+            raise ConflictError(
+                f"Ya existe una Parte Diaria registrada para este establecimiento "
+                f"en la fecha {fecha_parte.isoformat()}."
+            )
+
+        detalles_preparados: list[dict[str, Any]] = []
+        for det in payload.detalles:
+            if det.id_habitacionestablecimiento is not None:
+                hab_est = self._hab_repo.get_habitacion_establecimiento(
+                    det.id_habitacionestablecimiento
+                )
+                if hab_est is None:
+                    raise NotFoundError(
+                        f"La habitación {det.id_habitacionestablecimiento} no existe."
+                    )
+                if hab_est.id_establecimiento != payload.id_establecimiento:
+                    raise AuthorizationError(
+                        "Una de las habitaciones indicadas no pertenece al establecimiento."
+                    )
+
+            procedencia_validada = det.procedencia
+            if det.id_nacionalidad is not None:
+                nac = self._cat_repo.get_nacionalidad(det.id_nacionalidad)
+                if nac is None:
+                    raise NotFoundError(
+                        f"La nacionalidad {det.id_nacionalidad} seleccionada no existe."
+                    )
+                procedencia_validada = normalizar_y_validar_procedencia(
+                    procedencia=det.procedencia,
+                    nacionalidad_nombre=nac.nacionalidad,
+                    nacionalidad_codigo=nac.codificacion,
+                )
+
+            if det.id_profesion is not None:
+                if self._cat_repo.get_profesion(det.id_profesion) is None:
+                    raise NotFoundError(f"La profesión {det.id_profesion} seleccionada no existe.")
+
+            hora_mov = det.hora_movimiento
+            if hora_mov is None and det.tipo_movimiento == TipoMovimientoEnum.LLEGO:
+                hora_mov = now_bo.time().replace(microsecond=0)
+
+            detalles_preparados.append(
+                {
+                    "tipo_movimiento": det.tipo_movimiento,
+                    "hora_movimiento": hora_mov,
+                    "nombre_completo": det.nombre_completo,
+                    "procedencia": procedencia_validada,
+                    "nro_ci_pasaporte": det.nro_ci_pasaporte,
+                    "edad": det.edad,
+                    "estado_civil": det.estado_civil,
+                    "id_habitacionestablecimiento": det.id_habitacionestablecimiento,
+                    "id_nacionalidad": det.id_nacionalidad,
+                    "id_profesion": det.id_profesion,
+                }
+            )
+
+        observaciones = payload.observaciones
+        if payload.sin_movimiento and not observaciones:
+            observaciones = "S/M"
+
+        parte = self._partes_repo.create_parte_con_detalles(
+            id_establecimiento=payload.id_establecimiento,
+            fecha=fecha_parte,
+            sin_movimiento=payload.sin_movimiento,
+            observaciones=observaciones,
             registrado_por=current_user.id,
+            detalles_data=detalles_preparados,
         )
 
         self._audit_repo.registrar(
             usuario_id=current_user.id,
-            accion="PARTE_DIARIA_INGRESO",
+            accion="PARTE_DIARIA_CREADA",
             entidad="ParteDiaria",
             entidad_id=str(parte.id),
             ip_origen=ip_origen,
             detalle_sanitizado={
-                "establecimiento_id": hab_est.id_establecimiento,
-                "ci_pasaporte": mask_pii(payload.nro_ci_pasaporte),
-                "fecha_ingreso": str(fecha_ing),
+                "id_establecimiento": payload.id_establecimiento,
+                "fecha": fecha_parte.isoformat(),
+                "sin_movimiento": payload.sin_movimiento,
+                "cantidad_detalles": len(detalles_preparados),
+                "docs_enmascarados": [
+                    mask_pii(d["nro_ci_pasaporte"])
+                    for d in detalles_preparados[:5]
+                    if d["nro_ci_pasaporte"]
+                ],
             },
         )
         return parte
 
-    def registrar_salida(
+    def cargar_respaldo(
         self,
         *,
         parte_id: int,
-        payload: ParteDiariaSalidaRequest,
+        content: bytes,
+        filename: str | None,
         current_user: CurrentUser,
         ip_origen: str | None = None,
     ) -> Any:
         parte = self._partes_repo.get_by_id(parte_id)
         if parte is None:
-            raise NotFoundError("Registro de parte diaria no encontrado.")
-        if parte.fecha_salida is not None:
-            raise BusinessRuleError("La salida de este huésped ya fue registrada.")
-
-        hab_est = self._hab_repo.get_habitacion_establecimiento(parte.id_habitacionestablecimiento)
-        allowed_ids = self._authorized_establecimiento_ids(current_user)
-        if allowed_ids is not None and (
-            hab_est is None or hab_est.id_establecimiento not in allowed_ids
-        ):
-            raise AuthorizationError(
-                "No tiene autorización para modificar partes diarias de otro establecimiento."
+            raise NotFoundError("Parte Diaria no encontrada.")
+        self._assert_establecimiento_access(
+            id_establecimiento=parte.id_establecimiento, current_user=current_user
+        )
+        if parte.respaldo_sha256 is not None:
+            raise ConflictError(
+                "Esta Parte Diaria ya cuenta con un archivo de respaldo sellado e inmutable."
             )
 
-        now_bo = datetime.now(get_settings().tz)
-        fecha_sal = payload.fecha_salida or now_bo.date()
-        hora_sal = payload.hora_salida or now_bo.time().replace(microsecond=0)
+        validado = validate_respaldo_file(
+            content=content,
+            filename=filename,
+            id_establecimiento=parte.id_establecimiento,
+            fecha=parte.fecha,
+        )
 
-        if fecha_sal < parte.fecha_ingreso:
-            raise BusinessRuleError(
-                "La fecha de salida no puede ser anterior a la fecha de ingreso."
+        if self._partes_repo.exists_respaldo_sha256(validado.sha256):
+            raise ConflictError(
+                "El archivo de respaldo ya fue registrado previamente en otra Parte Diaria "
+                "(duplicado detectado por huella criptográfica SHA-256)."
             )
 
-        parte.fecha_salida = fecha_sal
-        parte.hora_salida = hora_sal
+        storage_key = self._storage.save(
+            content=content,
+            extension=validado.extension,
+            subdir=f"est_{parte.id_establecimiento}",
+        )
+
+        parte.respaldo = storage_key
+        parte.respaldo_nombre_original = validado.nombre_original
+        parte.respaldo_mime_type = validado.mime_type
+        parte.respaldo_tamano_bytes = validado.tamano_bytes
+        parte.respaldo_sha256 = validado.sha256
+        parte.respaldo_hmac = validado.hmac_sello
+        parte.respaldo_metadatos = validado.metadatos
+
         updated = self._partes_repo.save_parte(parte)
-
         self._audit_repo.registrar(
             usuario_id=current_user.id,
-            accion="PARTE_DIARIA_SALIDA",
+            accion="PARTE_DIARIA_RESPALDO_CARGADO",
             entidad="ParteDiaria",
             entidad_id=str(updated.id),
             ip_origen=ip_origen,
-            detalle_sanitizado={"fecha_salida": str(fecha_sal)},
+            detalle_sanitizado={
+                "mime_type": validado.mime_type,
+                "tamano_bytes": validado.tamano_bytes,
+                "sha256_prefijo": validado.sha256[:12],
+            },
         )
         return updated
+
+    def verificar_respaldo(
+        self,
+        *,
+        parte_id: int,
+        current_user: CurrentUser,
+    ) -> VerificacionRespaldoResponse:
+        parte = self._partes_repo.get_by_id(parte_id)
+        if parte is None:
+            raise NotFoundError("Parte Diaria no encontrada.")
+        self._assert_establecimiento_access(
+            id_establecimiento=parte.id_establecimiento, current_user=current_user
+        )
+        if not parte.respaldo or not parte.respaldo_sha256 or not parte.respaldo_hmac:
+            raise NotFoundError("Esta Parte Diaria aún no tiene un archivo de respaldo cargado.")
+
+        stored_bytes = self._storage.read(parte.respaldo)
+        if stored_bytes is None:
+            return VerificacionRespaldoResponse(
+                parte_id=parte.id,
+                integro=False,
+                respaldo_sha256=parte.respaldo_sha256,
+                motivos=["El archivo de respaldo no se encuentra en el almacenamiento."],
+            )
+
+        integro, motivos = verify_respaldo_integrity(
+            content=stored_bytes,
+            id_establecimiento=parte.id_establecimiento,
+            fecha=parte.fecha,
+            expected_sha256=parte.respaldo_sha256,
+            expected_hmac=parte.respaldo_hmac,
+            expected_tamano=parte.respaldo_tamano_bytes or 0,
+            expected_mime=parte.respaldo_mime_type or "",
+        )
+        return VerificacionRespaldoResponse(
+            parte_id=parte.id,
+            integro=integro,
+            respaldo_sha256=parte.respaldo_sha256,
+            motivos=motivos,
+        )
+
+    def get_parte_diaria(self, *, parte_id: int, current_user: CurrentUser) -> Any:
+        parte = self._partes_repo.get_by_id(parte_id)
+        if parte is None:
+            raise NotFoundError("Parte Diaria no encontrada.")
+        self._assert_establecimiento_access(
+            id_establecimiento=parte.id_establecimiento, current_user=current_user
+        )
+        return parte
 
     def list_partes(
         self,
         *,
         current_user: CurrentUser,
         establecimiento_id: int | None = None,
-        fecha_ingreso: date | None = None,
-        id_nacionalidad: int | None = None,
-        procedencia: str | None = None,
+        fecha: date | None = None,
+        sin_movimiento: bool | None = None,
     ) -> list[Any]:
         allowed_ids = self._authorized_establecimiento_ids(current_user)
         if establecimiento_id is not None:
@@ -235,9 +367,8 @@ class PartesDiariasService:
 
         return self._partes_repo.list_partes(
             establecimiento_ids=filter_ids,
-            fecha_ingreso=fecha_ingreso,
-            id_nacionalidad=id_nacionalidad,
-            procedencia=procedencia,
+            fecha=fecha,
+            sin_movimiento=sin_movimiento,
         )
 
     def resumen_diario(
@@ -245,28 +376,41 @@ class PartesDiariasService:
         *,
         current_user: CurrentUser,
         fecha: date,
-        establecimiento_id: int | None = None,
+        establecimiento_id: int,
     ) -> ResumenDiarioResponse:
-        partes = self.list_partes(
-            current_user=current_user,
-            establecimiento_id=establecimiento_id,
+        self._assert_establecimiento_access(
+            id_establecimiento=establecimiento_id, current_user=current_user
         )
-        llegaron: list[ParteDiariaResponse] = []
-        salieron: list[ParteDiariaResponse] = []
-        permanecen: list[ParteDiariaResponse] = []
+        parte = self._partes_repo.get_by_establecimiento_y_fecha(
+            id_establecimiento=establecimiento_id, fecha=fecha
+        )
+        if parte is None:
+            raise NotFoundError(
+                f"No existe una Parte Diaria registrada para el establecimiento "
+                f"{establecimiento_id} en la fecha {fecha.isoformat()}."
+            )
 
-        for p in partes:
-            dto = ParteDiariaResponse.model_validate(p)
-            if p.fecha_ingreso == fecha:
+        llegaron: list[ParteDiariaDetalleResponse] = []
+        salieron: list[ParteDiariaDetalleResponse] = []
+        permanecen: list[ParteDiariaDetalleResponse] = []
+
+        for det in parte.detalles:
+            dto = ParteDiariaDetalleResponse.model_validate(det)
+            if det.tipo_movimiento == TipoMovimientoEnum.LLEGO:
                 llegaron.append(dto)
-            if p.fecha_salida == fecha:
+            elif det.tipo_movimiento == TipoMovimientoEnum.SALIO:
                 salieron.append(dto)
-            if p.fecha_ingreso < fecha and (p.fecha_salida is None or p.fecha_salida > fecha):
+            elif det.tipo_movimiento == TipoMovimientoEnum.PERMANECE:
                 permanecen.append(dto)
 
         return ResumenDiarioResponse(
-            fecha=fecha,
-            establecimiento_id=establecimiento_id,
+            id_partediaria=parte.id,
+            fecha=parte.fecha,
+            id_establecimiento=parte.id_establecimiento,
+            sin_movimiento=parte.sin_movimiento,
+            observaciones=parte.observaciones,
+            respaldo=parte.respaldo,
+            respaldo_sha256=parte.respaldo_sha256,
             llegaron=llegaron,
             salieron=salieron,
             permanecen=permanecen,

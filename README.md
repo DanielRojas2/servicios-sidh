@@ -214,4 +214,4 @@ curl -fsS http://127.0.0.1:8000/health
 - **Establecimientos**: `GET /api/v1/establecimientos`, `GET /api/v1/establecimientos/{id}`, `PATCH /api/v1/establecimientos/{id}`, `POST /api/v1/establecimientos/solicitar-adicional`
 - **Habitaciones**: `GET/POST /api/v1/habitaciones`, `GET/POST /api/v1/habitaciones/establecimiento/{establecimiento_id}`
 - **Dependientes**: `GET/POST /api/v1/dependientes`, `PATCH /api/v1/dependientes/{id}/estado`
-- **Partes Diarias**: `POST /api/v1/partes-diarias`, `PATCH /api/v1/partes-diarias/{id}/salida`, `GET /api/v1/partes-diarias`, `GET /api/v1/partes-diarias/resumen-diario`
+- **Partes Diarias**: `POST /api/v1/partes-diarias` (Maestro-Detalle / `S/M`), `POST /api/v1/partes-diarias/{id}/respaldo` (JPG/PNG/WEBP/PDF con SHA-256 + HMAC), `GET /api/v1/partes-diarias/{id}/verificar-respaldo`, `GET /api/v1/partes-diarias`, `GET /api/v1/partes-diarias/{id}`, `GET /api/v1/partes-diarias/resumen-diario`

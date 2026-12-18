@@ -1,41 +1,37 @@
-"""Repositorio de Partes Diarias (Protocol + SQLAlchemy)."""
+"""Repositorio Maestro-Detalle de Partes Diarias (Protocol + SQLAlchemy)."""
 
-from datetime import date, time
+from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import EstadoCivilEnum
-from app.modules.habitaciones.models import HabitacionEstablecimiento
-from app.modules.partes_diarias.models import ParteDiaria
+from app.modules.partes_diarias.models import ParteDiaria, ParteDiariaDetalle
 
 
 class PartesDiariasRepositoryProtocol(Protocol):
     def get_by_id(self, parte_id: int) -> Any | None: ...
-    def create_parte(
+    def get_by_establecimiento_y_fecha(
+        self, *, id_establecimiento: int, fecha: date
+    ) -> Any | None: ...
+    def exists_respaldo_sha256(self, sha256: str) -> bool: ...
+    def create_parte_con_detalles(
         self,
         *,
-        nombre_completo: str,
-        procedencia: str | None,
-        nro_ci_pasaporte: str,
-        edad: int,
-        estado_civil: EstadoCivilEnum,
-        id_habitacionestablecimiento: int,
-        id_nacionalidad: int,
-        id_profesion: int,
-        fecha_ingreso: date,
-        hora_ingreso: time,
+        id_establecimiento: int,
+        fecha: date,
+        sin_movimiento: bool,
+        observaciones: str | None,
         registrado_por: int,
+        detalles_data: list[dict[str, Any]],
     ) -> Any: ...
     def save_parte(self, parte: Any) -> Any: ...
     def list_partes(
         self,
         *,
         establecimiento_ids: list[int] | None = None,
-        fecha_ingreso: date | None = None,
-        id_nacionalidad: int | None = None,
-        procedencia: str | None = None,
+        fecha: date | None = None,
+        sin_movimiento: bool | None = None,
     ) -> list[Any]: ...
 
 
@@ -44,42 +40,56 @@ class SqlAlchemyPartesDiariasRepository:
         self._db = db
 
     def get_by_id(self, parte_id: int) -> ParteDiaria | None:
-        return self._db.get(ParteDiaria, parte_id)
+        stmt = (
+            select(ParteDiaria)
+            .options(selectinload(ParteDiaria.detalles))
+            .where(ParteDiaria.id == parte_id)
+        )
+        return self._db.scalar(stmt)
 
-    def create_parte(
+    def get_by_establecimiento_y_fecha(
+        self, *, id_establecimiento: int, fecha: date
+    ) -> ParteDiaria | None:
+        stmt = (
+            select(ParteDiaria)
+            .options(selectinload(ParteDiaria.detalles))
+            .where(
+                ParteDiaria.id_establecimiento == id_establecimiento,
+                ParteDiaria.fecha == fecha,
+            )
+        )
+        return self._db.scalar(stmt)
+
+    def exists_respaldo_sha256(self, sha256: str) -> bool:
+        stmt = select(ParteDiaria.id).where(ParteDiaria.respaldo_sha256 == sha256)
+        return self._db.scalar(stmt) is not None
+
+    def create_parte_con_detalles(
         self,
         *,
-        nombre_completo: str,
-        procedencia: str | None,
-        nro_ci_pasaporte: str,
-        edad: int,
-        estado_civil: EstadoCivilEnum,
-        id_habitacionestablecimiento: int,
-        id_nacionalidad: int,
-        id_profesion: int,
-        fecha_ingreso: date,
-        hora_ingreso: time,
+        id_establecimiento: int,
+        fecha: date,
+        sin_movimiento: bool,
+        observaciones: str | None,
         registrado_por: int,
+        detalles_data: list[dict[str, Any]],
     ) -> ParteDiaria:
         parte = ParteDiaria(
-            nombre_completo=nombre_completo,
-            procedencia=procedencia,
-            nro_ci_pasaporte=nro_ci_pasaporte,
-            edad=edad,
-            estado_civil=estado_civil,
-            id_habitacionestablecimiento=id_habitacionestablecimiento,
-            id_nacionalidad=id_nacionalidad,
-            id_profesion=id_profesion,
-            fecha_ingreso=fecha_ingreso,
-            hora_ingreso=hora_ingreso,
+            id_establecimiento=id_establecimiento,
+            fecha=fecha,
+            sin_movimiento=sin_movimiento,
+            observaciones=observaciones,
             registrado_por=registrado_por,
         )
+        for item in detalles_data:
+            parte.detalles.append(ParteDiariaDetalle(**item))
         self._db.add(parte)
         self._db.commit()
         self._db.refresh(parte)
         return parte
 
     def save_parte(self, parte: ParteDiaria) -> ParteDiaria:
+        parte.actualizado_en = datetime.now(UTC)
         self._db.add(parte)
         self._db.commit()
         self._db.refresh(parte)
@@ -89,24 +99,20 @@ class SqlAlchemyPartesDiariasRepository:
         self,
         *,
         establecimiento_ids: list[int] | None = None,
-        fecha_ingreso: date | None = None,
-        id_nacionalidad: int | None = None,
-        procedencia: str | None = None,
+        fecha: date | None = None,
+        sin_movimiento: bool | None = None,
     ) -> list[ParteDiaria]:
-        stmt = select(ParteDiaria).order_by(
-            ParteDiaria.fecha_ingreso.desc(), ParteDiaria.hora_ingreso.desc()
+        stmt = (
+            select(ParteDiaria)
+            .options(selectinload(ParteDiaria.detalles))
+            .order_by(ParteDiaria.fecha.desc(), ParteDiaria.id.desc())
         )
         if establecimiento_ids is not None:
             if not establecimiento_ids:
                 return []
-            stmt = stmt.join(
-                HabitacionEstablecimiento,
-                ParteDiaria.id_habitacionestablecimiento == HabitacionEstablecimiento.id,
-            ).where(HabitacionEstablecimiento.id_establecimiento.in_(establecimiento_ids))
-        if fecha_ingreso is not None:
-            stmt = stmt.where(ParteDiaria.fecha_ingreso == fecha_ingreso)
-        if id_nacionalidad is not None:
-            stmt = stmt.where(ParteDiaria.id_nacionalidad == id_nacionalidad)
-        if procedencia is not None:
-            stmt = stmt.where(ParteDiaria.procedencia == procedencia)
+            stmt = stmt.where(ParteDiaria.id_establecimiento.in_(establecimiento_ids))
+        if fecha is not None:
+            stmt = stmt.where(ParteDiaria.fecha == fecha)
+        if sin_movimiento is not None:
+            stmt = stmt.where(ParteDiaria.sin_movimiento == sin_movimiento)
         return list(self._db.scalars(stmt).all())

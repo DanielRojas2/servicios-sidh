@@ -51,6 +51,19 @@ class Settings(BaseSettings):
     FIRST_ADMIN_EMAIL: str = "admin@sidh.gob.bo"
     FIRST_ADMIN_PASSWORD: str = ""
 
+    # Almacenamiento e integridad de respaldos (OWASP / ISO 27001 / PISI)
+    RESPALDOS_DIR: str = "uploads/respaldos"
+    MAX_RESPALDO_SIZE_MB: int = 10
+    FILE_INTEGRITY_SECRET: str = ""
+
+    @property
+    def max_respaldo_bytes(self) -> int:
+        return self.MAX_RESPALDO_SIZE_MB * 1024 * 1024
+
+    @property
+    def effective_integrity_secret(self) -> str:
+        return self.FILE_INTEGRITY_SECRET or self.JWT_SECRET_KEY
+
     @field_validator(
         "RATE_LIMIT_DEFAULT",
         "RATE_LIMIT_AUTH",

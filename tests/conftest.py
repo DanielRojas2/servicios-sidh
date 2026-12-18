@@ -16,13 +16,17 @@ from app.modules.catalogos.router import get_catalogos_repository
 from app.modules.dependientes.router import get_dependientes_repository
 from app.modules.establecimientos.router import get_establecimientos_repository
 from app.modules.habitaciones.router import get_habitaciones_repository
-from app.modules.partes_diarias.router import get_partes_diarias_repository
+from app.modules.partes_diarias.router import (
+    get_file_storage,
+    get_partes_diarias_repository,
+)
 from tests.fakes.repositories import (
     FakeAuditoriaRepository,
     FakeAuthRepository,
     FakeCatalogosRepository,
     FakeDependientesRepository,
     FakeEstablecimientosRepository,
+    FakeFileStorage,
     FakeHabitacionesRepository,
     FakePartesDiariasRepository,
 )
@@ -41,19 +45,20 @@ class FakeContainer:
     habitaciones: FakeHabitacionesRepository
     dependientes: FakeDependientesRepository
     partes: FakePartesDiariasRepository
+    storage: FakeFileStorage
 
 
 @pytest.fixture
 def fakes() -> FakeContainer:
-    hab = FakeHabitacionesRepository()
     container = FakeContainer(
         auth=FakeAuthRepository(),
         audit=FakeAuditoriaRepository(),
         catalogos=FakeCatalogosRepository(),
         establecimientos=FakeEstablecimientosRepository(),
-        habitaciones=hab,
+        habitaciones=FakeHabitacionesRepository(),
         dependientes=FakeDependientesRepository(),
-        partes=FakePartesDiariasRepository(hab),
+        partes=FakePartesDiariasRepository(),
+        storage=FakeFileStorage(),
     )
     container.auth.create_usuario(
         correo="admin@sidh.gob.bo",
@@ -79,6 +84,7 @@ def client(
     app.dependency_overrides[get_habitaciones_repository] = lambda: fakes.habitaciones
     app.dependency_overrides[get_dependientes_repository] = lambda: fakes.dependientes
     app.dependency_overrides[get_partes_diarias_repository] = lambda: fakes.partes
+    app.dependency_overrides[get_file_storage] = lambda: fakes.storage
 
     with TestClient(app) as test_client:
         yield test_client
