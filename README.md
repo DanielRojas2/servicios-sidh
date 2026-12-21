@@ -212,6 +212,6 @@ curl -fsS http://127.0.0.1:8000/health
 - **Solicitudes**: `POST /api/v1/solicitudes/registro`, `GET /api/v1/solicitudes`, `POST /api/v1/solicitudes/{id}/aprobar`, `POST /api/v1/solicitudes/{id}/rechazar`
 - **Catálogos**: `GET /api/v1/catalogos/categorias`, `GET /api/v1/catalogos/tipos-establecimiento`, `GET /api/v1/catalogos/departamentos`, `GET /api/v1/catalogos/estados-civiles`, `GET/POST /api/v1/catalogos/nacionalidades`, `GET/POST /api/v1/catalogos/profesiones`, `GET/POST /api/v1/catalogos/tipos-habitaciones`
 - **Establecimientos**: `GET /api/v1/establecimientos`, `GET /api/v1/establecimientos/{id}`, `PATCH /api/v1/establecimientos/{id}`, `POST /api/v1/establecimientos/solicitar-adicional`
-- **Habitaciones**: `GET/POST /api/v1/habitaciones`, `GET/POST /api/v1/habitaciones/establecimiento/{establecimiento_id}`
+- **Habitaciones**: `POST /api/v1/habitaciones/establecimiento/{id}`, `POST /api/v1/habitaciones/establecimiento/{id}/lote`, `GET /api/v1/habitaciones/establecimiento/{id}`, `PATCH/DELETE /api/v1/habitaciones/{habitacion_id}`
 - **Dependientes**: `GET/POST /api/v1/dependientes`, `PATCH /api/v1/dependientes/{id}/estado`
 - **Partes Diarias**: `POST /api/v1/partes-diarias` (Maestro-Detalle / `S/M`), `POST /api/v1/partes-diarias/{id}/respaldo` (JPG/PNG/WEBP/PDF con SHA-256 + HMAC), `GET /api/v1/partes-diarias/{id}/verificar-respaldo`, `GET /api/v1/partes-diarias`, `GET /api/v1/partes-diarias/{id}`, `GET /api/v1/partes-diarias/resumen-diario`

@@ -102,19 +102,13 @@ class FakeEstablecimiento:
 
 
 @dataclass(slots=True)
-class FakeHabitacion:
-    id: int
-    descripcion: str
-    id_tipohabitacion: int
-
-
-@dataclass(slots=True)
 class FakeHabitacionEstablecimiento:
     id: int
     id_establecimiento: int
-    id_habitacion: int
-    nro_pieza: str | None = None
+    id_tipohabitacion: int
+    nro_pieza: str
     descripcion: str | None = None
+    tipo_habitacion: FakeTipoHabitacion | None = None
 
 
 @dataclass(slots=True)
@@ -491,39 +485,26 @@ class FakeEstablecimientosRepository:
 
 
 class FakeHabitacionesRepository:
-    __slots__ = ("habitaciones", "hab_est", "_seq_h", "_seq_he")
+    __slots__ = ("hab_est", "_cat_repo", "_seq_he")
 
-    def __init__(self) -> None:
-        self.habitaciones: dict[int, FakeHabitacion] = {
-            1: FakeHabitacion(1, "Habitación simple estándar", 1),
-            2: FakeHabitacion(2, "Habitación matrimonial con baño privado", 2),
-        }
+    def __init__(self, cat_repo: FakeCatalogosRepository) -> None:
         self.hab_est: dict[int, FakeHabitacionEstablecimiento] = {}
-        self._seq_h = 2
+        self._cat_repo = cat_repo
         self._seq_he = 0
-
-    def get_habitacion(self, habitacion_id: int) -> FakeHabitacion | None:
-        return self.habitaciones.get(habitacion_id)
-
-    def list_habitaciones(self) -> list[FakeHabitacion]:
-        return list(self.habitaciones.values())
-
-    def create_habitacion(self, *, descripcion: str, id_tipohabitacion: int) -> FakeHabitacion:
-        self._seq_h += 1
-        h = FakeHabitacion(self._seq_h, descripcion.strip(), id_tipohabitacion)
-        self.habitaciones[h.id] = h
-        return h
 
     def get_habitacion_establecimiento(
         self, hab_est_id: int
     ) -> FakeHabitacionEstablecimiento | None:
         return self.hab_est.get(hab_est_id)
 
-    def exists_habitacion_establecimiento(
-        self, *, id_establecimiento: int, id_habitacion: int
+    def exists_nro_pieza(
+        self, *, id_establecimiento: int, nro_pieza: str, exclude_id: int | None = None
     ) -> bool:
+        target = nro_pieza.lower().strip()
         return any(
-            he.id_establecimiento == id_establecimiento and he.id_habitacion == id_habitacion
+            he.id_establecimiento == id_establecimiento
+            and he.nro_pieza.lower() == target
+            and (exclude_id is None or he.id != exclude_id)
             for he in self.hab_est.values()
         )
 
@@ -531,25 +512,57 @@ class FakeHabitacionesRepository:
         self,
         *,
         id_establecimiento: int,
-        id_habitacion: int,
-        nro_pieza: str | None,
+        id_tipohabitacion: int,
+        nro_pieza: str,
         descripcion: str | None,
     ) -> FakeHabitacionEstablecimiento:
         self._seq_he += 1
         he = FakeHabitacionEstablecimiento(
             id=self._seq_he,
             id_establecimiento=id_establecimiento,
-            id_habitacion=id_habitacion,
-            nro_pieza=nro_pieza,
-            descripcion=descripcion,
+            id_tipohabitacion=id_tipohabitacion,
+            nro_pieza=nro_pieza.strip(),
+            descripcion=descripcion.strip() if descripcion else None,
+            tipo_habitacion=self._cat_repo.get_tipo_habitacion(id_tipohabitacion),
         )
         self.hab_est[he.id] = he
         return he
 
+    def create_lote(
+        self,
+        *,
+        id_establecimiento: int,
+        id_tipohabitacion: int,
+        nros_pieza: list[str],
+        descripcion: str | None,
+    ) -> list[FakeHabitacionEstablecimiento]:
+        return [
+            self.create_habitacion_establecimiento(
+                id_establecimiento=id_establecimiento,
+                id_tipohabitacion=id_tipohabitacion,
+                nro_pieza=nro,
+                descripcion=descripcion,
+            )
+            for nro in nros_pieza
+        ]
+
+    def save_habitacion_establecimiento(
+        self, hab_est: FakeHabitacionEstablecimiento
+    ) -> FakeHabitacionEstablecimiento:
+        hab_est.tipo_habitacion = self._cat_repo.get_tipo_habitacion(hab_est.id_tipohabitacion)
+        self.hab_est[hab_est.id] = hab_est
+        return hab_est
+
+    def delete_habitacion_establecimiento(self, hab_est: FakeHabitacionEstablecimiento) -> None:
+        self.hab_est.pop(hab_est.id, None)
+
     def list_by_establecimiento(
         self, id_establecimiento: int
     ) -> list[FakeHabitacionEstablecimiento]:
-        return [he for he in self.hab_est.values() if he.id_establecimiento == id_establecimiento]
+        return sorted(
+            [he for he in self.hab_est.values() if he.id_establecimiento == id_establecimiento],
+            key=lambda x: (x.nro_pieza, x.id),
+        )
 
 
 class FakeDependientesRepository:

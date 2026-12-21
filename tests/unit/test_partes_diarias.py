@@ -47,7 +47,7 @@ def _setup_establecimiento_y_dependiente(
     )
     he = fakes.habitaciones.create_habitacion_establecimiento(
         id_establecimiento=est.id,
-        id_habitacion=1,
+        id_tipohabitacion=1,
         nro_pieza="16",
         descripcion="Pieza 16",
     )

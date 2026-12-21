@@ -97,9 +97,7 @@ def seed_catalogos(db: Session) -> dict[str, int]:
             db.add(Profesion(profesion=prof))
             resumen["profesiones"] += 1
 
-    existentes_th = {
-        th.tipo_habitacion: th for th in db.scalars(select(TipoHabitacion)).all()
-    }
+    existentes_th = {th.tipo_habitacion: th for th in db.scalars(select(TipoHabitacion)).all()}
     actualizados_th = 0
     for th_nombre, th_desc in TIPOS_HABITACION_INICIALES:
         existente = existentes_th.get(th_nombre)

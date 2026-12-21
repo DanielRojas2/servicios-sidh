@@ -50,12 +50,13 @@ class FakeContainer:
 
 @pytest.fixture
 def fakes() -> FakeContainer:
+    cat = FakeCatalogosRepository()
     container = FakeContainer(
         auth=FakeAuthRepository(),
         audit=FakeAuditoriaRepository(),
-        catalogos=FakeCatalogosRepository(),
+        catalogos=cat,
         establecimientos=FakeEstablecimientosRepository(),
-        habitaciones=FakeHabitacionesRepository(),
+        habitaciones=FakeHabitacionesRepository(cat),
         dependientes=FakeDependientesRepository(),
         partes=FakePartesDiariasRepository(),
         storage=FakeFileStorage(),
