@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.core.enums import EstadoEstablecimientoEnum
@@ -70,3 +70,5 @@ class Establecimiento(Base):
         default=lambda: datetime.now(UTC),
         nullable=False,
     )
+
+    gerente: Mapped[GerentePropietario] = relationship("GerentePropietario", lazy="joined")

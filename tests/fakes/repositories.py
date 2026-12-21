@@ -98,6 +98,7 @@ class FakeEstablecimiento:
     aprobado_por: int | None = None
     aprobado_en: datetime | None = None
     creado_en: datetime = field(default_factory=lambda: datetime.now(UTC))
+    gerente: FakeGerentePropietario | None = None
 
 
 @dataclass(slots=True)
@@ -466,6 +467,7 @@ class FakeEstablecimientosRepository:
             id_tipoestablecimiento=id_tipoestablecimiento,
             id_gerentepropietario=id_gerentepropietario,
             estado=estado,
+            gerente=self.gerentes.get(id_gerentepropietario),
         )
         self.establecimientos[e.id] = e
         return e

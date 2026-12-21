@@ -59,12 +59,14 @@ PROFESIONES_INICIALES: tuple[str, ...] = (
 )
 
 TIPOS_HABITACION_INICIALES: tuple[tuple[str, str], ...] = (
-    ("Simple", "Habitación para un huésped con cama individual."),
-    ("Doble", "Habitación con dos camas individuales."),
-    ("Matrimonial", "Habitación con cama matrimonial."),
-    ("Triple", "Habitación con capacidad para tres huéspedes."),
+    ("Simple", "Habitación para una persona."),
+    ("Doble", "Habitación para dos personas con camas individuales."),
+    ("Matrimonial", "Habitación para pareja de una cama."),
+    ("Triple", "Habitación para tres personas."),
+    ("Cuádruple", "Habitación para cuatro personas."),
     ("Familiar", "Habitación amplia para grupos familiares."),
-    ("Suite", "Habitación de categoría superior con sala integrada."),
+    ("Múltiple", "Habitación compartida con capacidad para múltiples personas."),
+    ("Suite", "Habitación de mayor comodidad y beneficios extra."),
 )
 
 
@@ -95,12 +97,19 @@ def seed_catalogos(db: Session) -> dict[str, int]:
             db.add(Profesion(profesion=prof))
             resumen["profesiones"] += 1
 
-    existentes_th = set(db.scalars(select(TipoHabitacion.tipo_habitacion)).all())
+    existentes_th = {
+        th.tipo_habitacion: th for th in db.scalars(select(TipoHabitacion)).all()
+    }
+    actualizados_th = 0
     for th_nombre, th_desc in TIPOS_HABITACION_INICIALES:
-        if th_nombre not in existentes_th:
+        existente = existentes_th.get(th_nombre)
+        if existente is None:
             db.add(TipoHabitacion(tipo_habitacion=th_nombre, descripcion=th_desc))
             resumen["tipos_habitacion"] += 1
+        elif existente.descripcion != th_desc:
+            existente.descripcion = th_desc
+            actualizados_th += 1
 
-    if any(resumen.values()):
+    if any(resumen.values()) or actualizados_th:
         db.commit()
     return resumen

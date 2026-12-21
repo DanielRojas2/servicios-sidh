@@ -3,7 +3,7 @@
 from typing import Any, Protocol
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.enums import EstadoEstablecimientoEnum
 from app.modules.establecimientos.models import Establecimiento, GerentePropietario
@@ -104,11 +104,18 @@ class SqlAlchemyEstablecimientosRepository:
         return gerente
 
     def get_establecimiento(self, establecimiento_id: int) -> Establecimiento | None:
-        return self._db.get(Establecimiento, establecimiento_id)
+        stmt = (
+            select(Establecimiento)
+            .options(joinedload(Establecimiento.gerente))
+            .where(Establecimiento.id == establecimiento_id)
+        )
+        return self._db.scalar(stmt)
 
     def get_establecimiento_by_nombre(self, nombre: str) -> Establecimiento | None:
-        stmt = select(Establecimiento).where(
-            func.lower(Establecimiento.nombre) == nombre.lower().strip()
+        stmt = (
+            select(Establecimiento)
+            .options(joinedload(Establecimiento.gerente))
+            .where(func.lower(Establecimiento.nombre) == nombre.lower().strip())
         )
         return self._db.scalar(stmt)
 
@@ -151,7 +158,11 @@ class SqlAlchemyEstablecimientosRepository:
         estado: EstadoEstablecimientoEnum | None = None,
         gerente_id: int | None = None,
     ) -> list[Establecimiento]:
-        stmt = select(Establecimiento).order_by(Establecimiento.id.desc())
+        stmt = (
+            select(Establecimiento)
+            .options(joinedload(Establecimiento.gerente))
+            .order_by(Establecimiento.id.desc())
+        )
         if estado is not None:
             stmt = stmt.where(Establecimiento.estado == estado)
         if gerente_id is not None:

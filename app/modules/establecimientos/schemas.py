@@ -58,6 +58,7 @@ class EstablecimientoResponse(BaseModel):
     id_categoria: int
     id_tipoestablecimiento: int
     id_gerentepropietario: int
+    gerente: GerentePropietarioResponse | None = None
     estado: EstadoEstablecimientoEnum
     observacion_revision: str | None = None
     aprobado_en: datetime | None = None

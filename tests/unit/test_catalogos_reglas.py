@@ -5,6 +5,7 @@ import pytest
 from app.core.enums import DepartamentoBoliviaEnum
 from app.core.exceptions import BusinessRuleError
 from app.modules.catalogos.service import validate_categoria_para_tipo_establecimiento
+from app.seeds.catalogos_seed import TIPOS_HABITACION_INICIALES
 from app.seeds.categorias_seed import CATEGORIAS_INICIALES
 from tests.conftest import ADMIN_PASSWORD
 
@@ -19,6 +20,21 @@ def test_categorias_seeder_contains_exact_required_values():
         "A",
         "B",
     )
+
+
+def test_tipos_habitacion_seeder_contains_all_required_types():
+    nombres = [nombre for nombre, _ in TIPOS_HABITACION_INICIALES]
+    assert nombres == [
+        "Simple",
+        "Doble",
+        "Matrimonial",
+        "Triple",
+        "Cuádruple",
+        "Familiar",
+        "Múltiple",
+        "Suite",
+    ]
+    assert all(desc.strip() for _, desc in TIPOS_HABITACION_INICIALES)
 
 
 def test_departamentos_enum_contains_all_9_bolivian_departments(client):

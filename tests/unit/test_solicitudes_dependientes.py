@@ -65,6 +65,9 @@ def test_full_onboarding_approval_and_dependiente_creation(client):
     pendientes = client.get("/api/v1/solicitudes", headers=admin_headers)
     assert pendientes.status_code == 200
     assert len(pendientes.json()) == 1
+    assert pendientes.json()[0]["gerente"]["nombres"] == "Luis"
+    assert pendientes.json()[0]["gerente"]["ci"] == "3456789"
+    assert pendientes.json()[0]["gerente"]["correo"] == "luis.morales@hotel.bo"
 
     aprobar = client.post(
         f"/api/v1/solicitudes/{est_id}/aprobar",
@@ -73,6 +76,16 @@ def test_full_onboarding_approval_and_dependiente_creation(client):
     )
     assert aprobar.status_code == 200
     assert aprobar.json()["estado"] == "APROBADO"
+
+    # Admin consulta establecimientos y recibe el objeto gerente completo
+    lista_est = client.get("/api/v1/establecimientos", headers=admin_headers)
+    assert lista_est.status_code == 200
+    est_item = lista_est.json()[0]
+    assert est_item["gerente"]["nombres"] == "Luis"
+    assert est_item["gerente"]["ap_paterno"] == "Morales"
+    assert est_item["gerente"]["ap_materno"] == "Velez"
+    assert est_item["gerente"]["celular"] == "75423974"
+    assert est_item["gerente"]["correo"] == "luis.morales@hotel.bo"
 
     # 4. Ahora el Gerente inicia sesión y habilita un Dependiente
     gerente_tokens = client.post(
