@@ -134,6 +134,16 @@ Carga categorías (`5 estrellas..1 estrella`, `A`, `B`), tipos de establecimient
 python -m app.seeds.run_seeds
 ```
 
+### 5.1 Restablecer la base de datos después de pruebas locales
+Limpia todas las tablas (`TRUNCATE ... RESTART IDENTITY CASCADE`), vacía los respaldos locales, limpia la caché y vuelve a cargar todos los seeders (bloqueado automáticamente si `ENVIRONMENT="production"`):
+```bash
+# Restablecimiento completo + recarga automática de seeders
+python -m app.seeds.reset_db --yes
+
+# Alternativa: limpiar solo datos operativos (conservando catálogos y admin)
+python -m app.seeds.reset_db --yes --only-operacionales
+```
+
 ### 6. Levantar servidor de desarrollo
 ```bash
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000

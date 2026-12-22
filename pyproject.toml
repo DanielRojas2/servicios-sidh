@@ -30,6 +30,10 @@ dev = [
     "ruff>=0.8.0,<1.0.0",
 ]
 
+[project.scripts]
+sidh-seed = "app.seeds.run_seeds:run_all_seeds"
+sidh-reset-db = "app.seeds.reset_db:main"
+
 [tool.setuptools.packages.find]
 include = ["app*"]
 

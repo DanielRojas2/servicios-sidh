@@ -287,7 +287,17 @@ def test_respaldo_unicidad_magic_bytes_e_integridad_hmac(client, fakes: FakeCont
     assert up2.status_code == 200
     assert up2.json()["respaldo_mime_type"] == "application/pdf"
 
-    # 5. Verificación de integridad (integro=True)
+    # 5. Admin puede visualizar/descargar el archivo físico de respaldo (GET /{id}/respaldo)
+    get_file = client.get(
+        f"/api/v1/partes-diarias/{p1['id']}/respaldo",
+        headers=admin_headers,
+    )
+    assert get_file.status_code == 200
+    assert get_file.headers["content-type"] == "image/png"
+    assert get_file.headers["x-respaldo-sha256"] == body1["respaldo_sha256"]
+    assert get_file.content == png_bytes
+
+    # 6. Verificación de integridad (integro=True)
     ver_ok = client.get(
         f"/api/v1/partes-diarias/{p1['id']}/verificar-respaldo",
         headers=admin_headers,

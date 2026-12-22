@@ -163,6 +163,8 @@ class ResumenDiarioResponse(BaseModel):
     sin_movimiento: bool
     observaciones: str | None = None
     respaldo: str | None = None
+    respaldo_nombre_original: str | None = None
+    respaldo_mime_type: str | None = None
     respaldo_sha256: str | None = None
     llegaron: list[ParteDiariaDetalleResponse] = Field(default_factory=list)
     salieron: list[ParteDiariaDetalleResponse] = Field(default_factory=list)

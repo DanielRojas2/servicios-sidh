@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.cache import CacheProtocol, get_draft_cache
@@ -114,6 +114,31 @@ async def cargar_respaldo(
         filename=file.filename,
         current_user=current_user,
         ip_origen=ip,
+    )
+
+
+@router.get(
+    "/{parte_id}/respaldo",
+    summary="Descargar o previsualizar el archivo físico de respaldo (imagen o PDF)",
+)
+def obtener_respaldo(
+    parte_id: int,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+) -> Response:
+    content, mime_type, filename, sha256 = service.obtener_respaldo_archivo(
+        parte_id=parte_id,
+        current_user=current_user,
+    )
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Respaldo-SHA256": sha256,
+        },
     )
 
 

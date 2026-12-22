@@ -983,6 +983,30 @@ class PartesDiariasService:
         )
         return updated
 
+    def obtener_respaldo_archivo(
+        self,
+        *,
+        parte_id: int,
+        current_user: CurrentUser,
+    ) -> tuple[bytes, str, str, str]:
+        """Devuelve (bytes, mime_type, nombre_original, sha256) validando RBAC y anti-BOLA."""
+        parte = self._partes_repo.get_by_id(parte_id)
+        if parte is None:
+            raise NotFoundError("Parte Diaria no encontrada.")
+        self._assert_establecimiento_access(
+            id_establecimiento=parte.id_establecimiento, current_user=current_user
+        )
+        if not parte.respaldo or not parte.respaldo_sha256:
+            raise NotFoundError("Esta Parte Diaria aún no tiene un archivo de respaldo cargado.")
+
+        stored_bytes = self._storage.read(parte.respaldo)
+        if stored_bytes is None:
+            raise NotFoundError("El archivo de respaldo no se encuentra en el almacenamiento.")
+
+        mime_type = parte.respaldo_mime_type or "application/octet-stream"
+        filename = parte.respaldo_nombre_original or f"respaldo_{parte.id}"
+        return stored_bytes, mime_type, filename, parte.respaldo_sha256
+
     def verificar_respaldo(
         self,
         *,
@@ -1097,6 +1121,8 @@ class PartesDiariasService:
             sin_movimiento=parte.sin_movimiento,
             observaciones=parte.observaciones,
             respaldo=parte.respaldo,
+            respaldo_nombre_original=parte.respaldo_nombre_original,
+            respaldo_mime_type=parte.respaldo_mime_type,
             respaldo_sha256=parte.respaldo_sha256,
             llegaron=llegaron,
             salieron=salieron,
