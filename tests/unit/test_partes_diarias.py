@@ -49,6 +49,7 @@ def _setup_establecimiento_y_dependiente(
         id_establecimiento=est.id,
         id_tipohabitacion=1,
         nro_pieza="16",
+        capacidad_maxima=4,
         descripcion="Pieza 16",
     )
     u_dep = fakes.auth.create_usuario(
@@ -116,6 +117,7 @@ def test_parte_diaria_lote_detalles_y_resumen_diario(client, fakes: FakeContaine
                 "tipo_movimiento": "SALIO",
                 "hora_movimiento": "09:00:00",
                 "nombre_completo": "Araceli Salome Chinche",
+                "id_habitacionestablecimiento": he_id,
             },
             {
                 "tipo_movimiento": "PERMANECE",
@@ -179,7 +181,13 @@ def test_parte_diaria_sin_movimiento_sm_y_validaciones(client, fakes: FakeContai
             "id_establecimiento": est_id,
             "fecha": "2026-12-01",
             "sin_movimiento": True,
-            "detalles": [{"tipo_movimiento": "SALIO", "nombre_completo": "Juan Perez"}],
+            "detalles": [
+                {
+                    "tipo_movimiento": "SALIO",
+                    "nombre_completo": "Juan Perez",
+                    "id_habitacionestablecimiento": he_id,
+                }
+            ],
         },
     )
     assert bad_sm.status_code == 422
@@ -357,3 +365,140 @@ def test_anti_bola_prevents_cross_establishment_access(client, fakes: FakeContai
 
     cross_read = client.get(f"/api/v1/partes-diarias?establecimiento_id={est1_id}", headers=h_dep2)
     assert cross_read.status_code == 403
+
+
+def test_capacidad_maxima_ocupacion_automatica_y_previsualizacion_salidas(
+    client, fakes: FakeContainer
+):
+    est_id, he1_id, dep_email = _setup_establecimiento_y_dependiente(fakes, sufijo="CAP")
+    he2 = fakes.habitaciones.create_habitacion_establecimiento(
+        id_establecimiento=est_id,
+        id_tipohabitacion=1,
+        nro_pieza="101",
+        capacidad_maxima=1,
+    )
+    headers = _login_headers(client, dep_email)
+
+    # 1. Intentar meter 2 huéspedes en pieza 101 (capacidad_maxima=1) -> 422
+    over_cap = client.post(
+        "/api/v1/partes-diarias",
+        headers=headers,
+        json={
+            "id_establecimiento": est_id,
+            "fecha": "2026-12-01",
+            "sin_movimiento": False,
+            "detalles": [
+                {
+                    "tipo_movimiento": "LLEGO",
+                    "nombre_completo": "Huesped Uno",
+                    "nro_ci_pasaporte": "1111111",
+                    "edad": 25,
+                    "estado_civil": "SOLTERO",
+                    "id_habitacionestablecimiento": he2.id,
+                    "id_nacionalidad": 1,
+                    "id_profesion": 1,
+                },
+                {
+                    "tipo_movimiento": "LLEGO",
+                    "nombre_completo": "Huesped Dos",
+                    "nro_ci_pasaporte": "2222222",
+                    "edad": 26,
+                    "estado_civil": "SOLTERO",
+                    "id_habitacionestablecimiento": he2.id,
+                    "id_nacionalidad": 1,
+                    "id_profesion": 1,
+                },
+            ],
+        },
+    )
+    assert over_cap.status_code == 422
+    assert over_cap.json()["error"] == "BUSINESS_RULE_VIOLATION"
+
+    # 2. Día 1: llegan 1 huésped a he1 (pieza 16) y 1 huésped a he2 (pieza 101)
+    d1 = client.post(
+        "/api/v1/partes-diarias",
+        headers=headers,
+        json={
+            "id_establecimiento": est_id,
+            "fecha": "2026-12-01",
+            "sin_movimiento": False,
+            "detalles": [
+                {
+                    "tipo_movimiento": "LLEGO",
+                    "nombre_completo": "Carlos Quispe",
+                    "nro_ci_pasaporte": "3333333",
+                    "edad": 30,
+                    "estado_civil": "CASADO",
+                    "id_habitacionestablecimiento": he1_id,
+                    "id_nacionalidad": 1,
+                    "id_profesion": 1,
+                },
+                {
+                    "tipo_movimiento": "LLEGO",
+                    "nombre_completo": "Maria Flores",
+                    "nro_ci_pasaporte": "4444444",
+                    "edad": 28,
+                    "estado_civil": "SOLTERO",
+                    "id_habitacionestablecimiento": he2.id,
+                    "id_nacionalidad": 1,
+                    "id_profesion": 1,
+                },
+            ],
+        },
+    )
+    assert d1.status_code == 201
+
+    # Ambas habitaciones pasaron automáticamente a OCUPADA
+    estado = client.get(f"/api/v1/partes-diarias/estado-habitaciones/{est_id}", headers=headers)
+    assert estado.status_code == 200
+    assert len(estado.json()["habitaciones_ocupadas"]) == 2
+    assert len(estado.json()["habitaciones_libres"]) == 0
+
+    # 3. Día 2: previsualizar salida de Maria Flores (pieza 101)
+    prev = client.post(
+        f"/api/v1/partes-diarias/previsualizar-movimientos/{est_id}",
+        headers=headers,
+        json={
+            "salidas": [
+                {
+                    "id_habitacionestablecimiento": he2.id,
+                    "nombre_completo": "Maria Flores",
+                }
+            ]
+        },
+    )
+    assert prev.status_code == 200
+    pdata = prev.json()
+    assert len(pdata["habitaciones_ocupadas"]) == 2
+    assert [h["nro_pieza"] for h in pdata["habitaciones_con_permanencia"]] == ["16"]
+    assert [h["nro_pieza"] for h in pdata["habitaciones_que_quedan_libres"]] == ["101"]
+    assert [p["nombre_completo"] for p in pdata["permanecen_sugeridos"]] == ["Carlos Quispe"]
+
+    # 4. Guardar Día 2 solo enviando SALIO + autocompletar_permanecen=True
+    d2 = client.post(
+        "/api/v1/partes-diarias",
+        headers=headers,
+        json={
+            "id_establecimiento": est_id,
+            "fecha": "2026-12-02",
+            "sin_movimiento": False,
+            "autocompletar_permanecen": True,
+            "detalles": [
+                {
+                    "tipo_movimiento": "SALIO",
+                    "hora_movimiento": "10:00:00",
+                    "nombre_completo": "Maria Flores",
+                    "id_habitacionestablecimiento": he2.id,
+                }
+            ],
+        },
+    )
+    assert d2.status_code == 201
+    tipos = [(d["tipo_movimiento"], d["nombre_completo"]) for d in d2.json()["detalles"]]
+    assert ("SALIO", "Maria Flores") in tipos
+    assert ("PERMANECE", "Carlos Quispe") in tipos
+
+    # Verificar que pieza 101 pasó automáticamente a LIBRE y pieza 16 sigue OCUPADA
+    estado2 = client.get(f"/api/v1/partes-diarias/estado-habitaciones/{est_id}", headers=headers)
+    assert [h["nro_pieza"] for h in estado2.json()["habitaciones_ocupadas"]] == ["16"]
+    assert [h["nro_pieza"] for h in estado2.json()["habitaciones_libres"]] == ["101"]

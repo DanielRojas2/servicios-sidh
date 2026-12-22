@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.cache import InMemoryTTLCache, get_draft_cache
 from app.core.config import get_settings
 from app.core.enums import EstadoUsuarioEnum, RolEnum
 from app.core.rbac import get_auth_repository
@@ -46,6 +47,7 @@ class FakeContainer:
     dependientes: FakeDependientesRepository
     partes: FakePartesDiariasRepository
     storage: FakeFileStorage
+    cache: InMemoryTTLCache
 
 
 @pytest.fixture
@@ -60,6 +62,7 @@ def fakes() -> FakeContainer:
         dependientes=FakeDependientesRepository(),
         partes=FakePartesDiariasRepository(),
         storage=FakeFileStorage(),
+        cache=InMemoryTTLCache(max_entries=64),
     )
     container.auth.create_usuario(
         correo="admin@sidh.gob.bo",
@@ -86,6 +89,7 @@ def client(
     app.dependency_overrides[get_dependientes_repository] = lambda: fakes.dependientes
     app.dependency_overrides[get_partes_diarias_repository] = lambda: fakes.partes
     app.dependency_overrides[get_file_storage] = lambda: fakes.storage
+    app.dependency_overrides[get_draft_cache] = lambda: fakes.cache
 
     with TestClient(app) as test_client:
         yield test_client

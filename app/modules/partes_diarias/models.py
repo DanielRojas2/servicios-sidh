@@ -20,7 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.core.enums import EstadoCivilEnum, TipoMovimientoEnum
+from app.core.enums import EstadoCivilEnum, EstadoParteDiariaEnum, TipoMovimientoEnum
 
 
 class ParteDiaria(Base):
@@ -44,8 +44,16 @@ class ParteDiaria(Base):
         Integer, ForeignKey("establecimientos.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     fecha: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    estado: Mapped[EstadoParteDiariaEnum] = mapped_column(
+        Enum(EstadoParteDiariaEnum, name="estado_partediaria_enum", native_enum=False),
+        default=EstadoParteDiariaEnum.ENVIADA,
+        nullable=False,
+        index=True,
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     sin_movimiento: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     observaciones: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enviada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Respaldo documental (JPG, PNG, WEBP, PDF) con control de unicidad e integridad
     respaldo: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -121,6 +129,14 @@ class ParteDiariaDetalle(Base):
     )
     id_profesion: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("profesiones.id", ondelete="RESTRICT"), nullable=True
+    )
+    registrado_por: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True
+    )
+    creado_en: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
     )
 
     parte_diaria: Mapped[ParteDiaria] = relationship("ParteDiaria", back_populates="detalles")

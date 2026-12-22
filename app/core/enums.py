@@ -59,3 +59,17 @@ class TipoMovimientoEnum(StrEnum):
     LLEGO = "LLEGO"
     SALIO = "SALIO"
     PERMANECE = "PERMANECE"
+
+
+class EstadoHabitacionEnum(StrEnum):
+    """Estado operativo de una habitación en un establecimiento."""
+
+    LIBRE = "LIBRE"
+    OCUPADA = "OCUPADA"
+
+
+class EstadoParteDiariaEnum(StrEnum):
+    """Ciclo de vida de una Parte Diaria (borrador colaborativo -> envío definitivo)."""
+
+    BORRADOR = "BORRADOR"
+    ENVIADA = "ENVIADA"

@@ -5,8 +5,9 @@ from datetime import date
 from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.core.cache import CacheProtocol, get_draft_cache
 from app.core.database import get_db
-from app.core.enums import RolEnum
+from app.core.enums import EstadoParteDiariaEnum, RolEnum
 from app.core.rbac import CurrentUser, require_roles
 from app.core.storage import FileStorageProtocol, LocalFileStorage
 from app.modules.auditoria.repository import AuditoriaRepositoryProtocol
@@ -24,8 +25,15 @@ from app.modules.partes_diarias.repository import (
     SqlAlchemyPartesDiariasRepository,
 )
 from app.modules.partes_diarias.schemas import (
+    BorradorCabeceraUpdate,
+    BorradorEnviarRequest,
+    BorradorEstadoResponse,
+    EstadoHabitacionesEstablecimientoResponse,
     ParteDiariaCreate,
+    ParteDiariaDetalleCreate,
     ParteDiariaResponse,
+    PrevisualizarMovimientosRequest,
+    PrevisualizarMovimientosResponse,
     ResumenDiarioResponse,
     VerificacionRespaldoResponse,
 )
@@ -52,6 +60,7 @@ def get_partes_diarias_service(
     cat_repo: CatalogosRepositoryProtocol = Depends(get_catalogos_repository),
     audit_repo: AuditoriaRepositoryProtocol = Depends(get_auditoria_repository),
     storage: FileStorageProtocol = Depends(get_file_storage),
+    cache: CacheProtocol = Depends(get_draft_cache),
 ) -> PartesDiariasService:
     return PartesDiariasService(
         partes_repo=partes_repo,
@@ -61,6 +70,7 @@ def get_partes_diarias_service(
         cat_repo=cat_repo,
         audit_repo=audit_repo,
         storage=storage,
+        cache=cache,
     )
 
 
@@ -121,6 +131,123 @@ def verificar_respaldo(
 
 
 @router.get(
+    "/borrador/{establecimiento_id}",
+    response_model=BorradorEstadoResponse,
+    summary="Obtener borrador colaborativo activo (con caché TTL y plazo 11:59 AM)",
+)
+def obtener_borrador(
+    establecimiento_id: int,
+    fecha: date | None = None,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    return service.obtener_borrador(
+        establecimiento_id=establecimiento_id,
+        current_user=current_user,
+        fecha=fecha,
+    )
+
+
+@router.post(
+    "/borrador/{establecimiento_id}/movimientos",
+    response_model=ParteDiariaResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Agregar un movimiento al borrador colaborativo sin pisar otros turnos",
+)
+def agregar_movimiento_borrador(
+    establecimiento_id: int,
+    payload: ParteDiariaDetalleCreate,
+    request: Request,
+    fecha: date | None = None,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.DEPENDIENTE, RolEnum.GERENTE_PROPIETARIO)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    ip = request.client.host if request.client else None
+    return service.agregar_movimiento_borrador(
+        establecimiento_id=establecimiento_id,
+        payload=payload,
+        current_user=current_user,
+        fecha=fecha,
+        ip_origen=ip,
+    )
+
+
+@router.delete(
+    "/borrador/{establecimiento_id}/movimientos/{detalle_id}",
+    response_model=ParteDiariaResponse,
+    summary="Eliminar un movimiento específico del borrador colaborativo",
+)
+def eliminar_movimiento_borrador(
+    establecimiento_id: int,
+    detalle_id: int,
+    request: Request,
+    fecha: date | None = None,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.DEPENDIENTE, RolEnum.GERENTE_PROPIETARIO)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    ip = request.client.host if request.client else None
+    return service.eliminar_movimiento_borrador(
+        establecimiento_id=establecimiento_id,
+        detalle_id=detalle_id,
+        current_user=current_user,
+        fecha=fecha,
+        ip_origen=ip,
+    )
+
+
+@router.patch(
+    "/borrador/{establecimiento_id}",
+    response_model=ParteDiariaResponse,
+    summary="Actualizar S/M u observaciones en borrador (con concurrencia optimista)",
+)
+def actualizar_cabecera_borrador(
+    establecimiento_id: int,
+    payload: BorradorCabeceraUpdate,
+    request: Request,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.DEPENDIENTE, RolEnum.GERENTE_PROPIETARIO)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    ip = request.client.host if request.client else None
+    return service.actualizar_cabecera_borrador(
+        establecimiento_id=establecimiento_id,
+        payload=payload,
+        current_user=current_user,
+        ip_origen=ip,
+    )
+
+
+@router.post(
+    "/borrador/{establecimiento_id}/enviar",
+    response_model=ParteDiariaResponse,
+    summary="Enviar y sellar definitivamente el borrador antes de las 12:00 PM del día siguiente",
+)
+def enviar_borrador(
+    establecimiento_id: int,
+    payload: BorradorEnviarRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.DEPENDIENTE, RolEnum.GERENTE_PROPIETARIO)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    ip = request.client.host if request.client else None
+    return service.enviar_borrador(
+        establecimiento_id=establecimiento_id,
+        payload=payload,
+        current_user=current_user,
+        ip_origen=ip,
+    )
+
+
+@router.get(
     "",
     response_model=list[ParteDiariaResponse],
     summary="Listar Partes Diarias con sus detalles (aislamiento por rol)",
@@ -129,6 +256,7 @@ def list_partes_diarias(
     establecimiento_id: int | None = None,
     fecha: date | None = None,
     sin_movimiento: bool | None = None,
+    estado: EstadoParteDiariaEnum | None = None,
     current_user: CurrentUser = Depends(
         require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE)
     ),
@@ -139,6 +267,45 @@ def list_partes_diarias(
         establecimiento_id=establecimiento_id,
         fecha=fecha,
         sin_movimiento=sin_movimiento,
+        estado=estado,
+    )
+
+
+@router.get(
+    "/estado-habitaciones/{establecimiento_id}",
+    response_model=EstadoHabitacionesEstablecimientoResponse,
+    summary="Ver habitaciones OCUPADAS (con sus huéspedes actuales) y LIBRES del establecimiento",
+)
+def estado_habitaciones(
+    establecimiento_id: int,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.ADMIN, RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    return service.estado_habitaciones(
+        establecimiento_id=establecimiento_id,
+        current_user=current_user,
+    )
+
+
+@router.post(
+    "/previsualizar-movimientos/{establecimiento_id}",
+    response_model=PrevisualizarMovimientosResponse,
+    summary="Previsualizar habitaciones con permanencia y libres al registrar salidas",
+)
+def previsualizar_movimientos(
+    establecimiento_id: int,
+    payload: PrevisualizarMovimientosRequest,
+    current_user: CurrentUser = Depends(
+        require_roles(RolEnum.GERENTE_PROPIETARIO, RolEnum.DEPENDIENTE, RolEnum.ADMIN)
+    ),
+    service: PartesDiariasService = Depends(get_partes_diarias_service),
+):
+    return service.previsualizar_movimientos(
+        establecimiento_id=establecimiento_id,
+        payload=payload,
+        current_user=current_user,
     )
 
 

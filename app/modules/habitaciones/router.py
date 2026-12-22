@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.enums import RolEnum
+from app.core.enums import EstadoHabitacionEnum, RolEnum
 from app.core.rbac import CurrentUser, require_roles
 from app.modules.catalogos.repository import CatalogosRepositoryProtocol
 from app.modules.catalogos.router import get_catalogos_repository
@@ -85,10 +85,11 @@ def registrar_lote(
 @router.get(
     "/establecimiento/{establecimiento_id}",
     response_model=list[HabitacionEstablecimientoResponse],
-    summary="Listar habitaciones de un establecimiento (con su tipo de habitación)",
+    summary="Listar habitaciones de un establecimiento (filtrable por estado LIBRE/OCUPADA)",
 )
 def list_habitaciones_establecimiento(
     establecimiento_id: int,
+    estado: EstadoHabitacionEnum | None = None,
     current_user: CurrentUser = Depends(
         require_roles(RolEnum.GERENTE_PROPIETARIO, RolEnum.ADMIN, RolEnum.DEPENDIENTE)
     ),
@@ -97,6 +98,7 @@ def list_habitaciones_establecimiento(
     return service.list_habitaciones_establecimiento(
         establecimiento_id=establecimiento_id,
         current_user=current_user,
+        estado=estado,
     )
 
 

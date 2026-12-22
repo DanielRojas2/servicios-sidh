@@ -1,8 +1,8 @@
-"""Servicio de habitaciones por establecimiento con carga en lote y control anti-BOLA."""
+"""Servicio de habitaciones por establecimiento con capacidad máxima, estado y anti-BOLA."""
 
 from typing import Any
 
-from app.core.enums import EstadoEstablecimientoEnum, RolEnum
+from app.core.enums import EstadoEstablecimientoEnum, EstadoHabitacionEnum, RolEnum
 from app.core.exceptions import (
     AuthorizationError,
     BusinessRuleError,
@@ -82,6 +82,7 @@ class HabitacionesService:
             id_establecimiento=establecimiento_id,
             id_tipohabitacion=payload.id_tipohabitacion,
             nro_pieza=payload.nro_pieza,
+            capacidad_maxima=payload.capacidad_maxima,
             descripcion=payload.descripcion,
         )
 
@@ -117,18 +118,23 @@ class HabitacionesService:
             id_establecimiento=establecimiento_id,
             id_tipohabitacion=payload.id_tipohabitacion,
             nros_pieza=payload.nros_pieza,
+            capacidad_maxima=payload.capacidad_maxima,
             descripcion=payload.descripcion,
         )
 
     def list_habitaciones_establecimiento(
-        self, *, establecimiento_id: int, current_user: CurrentUser
+        self,
+        *,
+        establecimiento_id: int,
+        current_user: CurrentUser,
+        estado: EstadoHabitacionEnum | None = None,
     ) -> list[Any]:
         self._assert_establecimiento_access(
             establecimiento_id=establecimiento_id,
             current_user=current_user,
             allow_dependiente=True,
         )
-        return self._hab_repo.list_by_establecimiento(establecimiento_id)
+        return self._hab_repo.list_by_establecimiento(establecimiento_id, estado=estado)
 
     def update_habitacion(
         self,
@@ -160,6 +166,19 @@ class HabitacionesService:
                 )
             hab.nro_pieza = payload.nro_pieza
 
+        if payload.capacidad_maxima is not None:
+            if payload.capacidad_maxima < hab.ocupantes_actuales:
+                raise BusinessRuleError(
+                    f"La capacidad máxima ({payload.capacidad_maxima}) no puede ser menor "
+                    f"a los ocupantes actuales ({hab.ocupantes_actuales})."
+                )
+            hab.capacidad_maxima = payload.capacidad_maxima
+
+        if payload.estado is not None:
+            hab.estado = payload.estado
+            if payload.estado == EstadoHabitacionEnum.LIBRE:
+                hab.ocupantes_actuales = 0
+
         if payload.descripcion is not None:
             hab.descripcion = payload.descripcion.strip() or None
 
@@ -172,4 +191,8 @@ class HabitacionesService:
         self._assert_establecimiento_access(
             establecimiento_id=hab.id_establecimiento, current_user=current_user
         )
+        if hab.estado == EstadoHabitacionEnum.OCUPADA:
+            raise BusinessRuleError(
+                "No se puede eliminar una habitación que se encuentra actualmente OCUPADA."
+            )
         self._hab_repo.delete_habitacion_establecimiento(hab)

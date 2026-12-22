@@ -63,13 +63,14 @@ def test_registro_lote_individual_edicion_y_eliminacion(client, fakes: FakeConta
     h_ger = _headers(client, ger_email)
     h_dep = _headers(client, dep_email)
 
-    # 1. Registro en lote: 3 habitaciones Simple (101, 102, 103)
+    # 1. Registro en lote: 3 habitaciones Simple (101, 102, 103) con capacidad_maxima=1
     lote = client.post(
         f"/api/v1/habitaciones/establecimiento/{est_id}/lote",
         headers=h_ger,
         json={
             "id_tipohabitacion": 1,
             "nros_pieza": ["101", "102", "103"],
+            "capacidad_maxima": 1,
             "descripcion": "Primer piso",
         },
     )
@@ -77,15 +78,20 @@ def test_registro_lote_individual_edicion_y_eliminacion(client, fakes: FakeConta
     items = lote.json()
     assert len(items) == 3
     assert [i["nro_pieza"] for i in items] == ["101", "102", "103"]
+    assert items[0]["capacidad_maxima"] == 1
+    assert items[0]["ocupantes_actuales"] == 0
+    assert items[0]["estado"] == "LIBRE"
     assert items[0]["tipo_habitacion"]["tipo_habitacion"] == "Simple"
 
-    # 2. Registro individual de pieza 201 (Matrimonial)
+    # 2. Registro individual de pieza 201 (Matrimonial, capacidad 2)
     ind = client.post(
         f"/api/v1/habitaciones/establecimiento/{est_id}",
         headers=h_ger,
-        json={"id_tipohabitacion": 2, "nro_pieza": "201"},
+        json={"id_tipohabitacion": 2, "nro_pieza": "201", "capacidad_maxima": 2},
     )
     assert ind.status_code == 201
+    assert ind.json()["capacidad_maxima"] == 2
+    assert ind.json()["estado"] == "LIBRE"
     hab_201_id = ind.json()["id"]
 
     # 3. Duplicado de número de pieza en el mismo establecimiento -> 409

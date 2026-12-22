@@ -5,6 +5,7 @@ from typing import Any, Protocol
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.enums import EstadoHabitacionEnum
 from app.modules.habitaciones.models import HabitacionEstablecimiento
 
 
@@ -19,6 +20,7 @@ class HabitacionesRepositoryProtocol(Protocol):
         id_establecimiento: int,
         id_tipohabitacion: int,
         nro_pieza: str,
+        capacidad_maxima: int,
         descripcion: str | None,
     ) -> Any: ...
     def create_lote(
@@ -27,11 +29,14 @@ class HabitacionesRepositoryProtocol(Protocol):
         id_establecimiento: int,
         id_tipohabitacion: int,
         nros_pieza: list[str],
+        capacidad_maxima: int,
         descripcion: str | None,
     ) -> list[Any]: ...
     def save_habitacion_establecimiento(self, hab_est: Any) -> Any: ...
     def delete_habitacion_establecimiento(self, hab_est: Any) -> None: ...
-    def list_by_establecimiento(self, id_establecimiento: int) -> list[Any]: ...
+    def list_by_establecimiento(
+        self, id_establecimiento: int, *, estado: EstadoHabitacionEnum | None = None
+    ) -> list[Any]: ...
 
 
 class SqlAlchemyHabitacionesRepository:
@@ -63,12 +68,16 @@ class SqlAlchemyHabitacionesRepository:
         id_establecimiento: int,
         id_tipohabitacion: int,
         nro_pieza: str,
+        capacidad_maxima: int,
         descripcion: str | None,
     ) -> HabitacionEstablecimiento:
         item = HabitacionEstablecimiento(
             id_establecimiento=id_establecimiento,
             id_tipohabitacion=id_tipohabitacion,
             nro_pieza=nro_pieza.strip(),
+            capacidad_maxima=capacidad_maxima,
+            ocupantes_actuales=0,
+            estado=EstadoHabitacionEnum.LIBRE,
             descripcion=descripcion.strip() if descripcion else None,
         )
         self._db.add(item)
@@ -82,6 +91,7 @@ class SqlAlchemyHabitacionesRepository:
         id_establecimiento: int,
         id_tipohabitacion: int,
         nros_pieza: list[str],
+        capacidad_maxima: int,
         descripcion: str | None,
     ) -> list[HabitacionEstablecimiento]:
         desc = descripcion.strip() if descripcion else None
@@ -90,6 +100,9 @@ class SqlAlchemyHabitacionesRepository:
                 id_establecimiento=id_establecimiento,
                 id_tipohabitacion=id_tipohabitacion,
                 nro_pieza=nro.strip(),
+                capacidad_maxima=capacidad_maxima,
+                ocupantes_actuales=0,
+                estado=EstadoHabitacionEnum.LIBRE,
                 descripcion=desc,
             )
             for nro in nros_pieza
@@ -112,11 +125,15 @@ class SqlAlchemyHabitacionesRepository:
         self._db.delete(hab_est)
         self._db.commit()
 
-    def list_by_establecimiento(self, id_establecimiento: int) -> list[HabitacionEstablecimiento]:
+    def list_by_establecimiento(
+        self, id_establecimiento: int, *, estado: EstadoHabitacionEnum | None = None
+    ) -> list[HabitacionEstablecimiento]:
         stmt = (
             select(HabitacionEstablecimiento)
             .options(joinedload(HabitacionEstablecimiento.tipo_habitacion))
             .where(HabitacionEstablecimiento.id_establecimiento == id_establecimiento)
             .order_by(HabitacionEstablecimiento.nro_pieza, HabitacionEstablecimiento.id)
         )
+        if estado is not None:
+            stmt = stmt.where(HabitacionEstablecimiento.estado == estado)
         return list(self._db.scalars(stmt).all())

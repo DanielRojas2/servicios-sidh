@@ -7,6 +7,8 @@ from typing import Any
 from app.core.enums import (
     EstadoCivilEnum,
     EstadoEstablecimientoEnum,
+    EstadoHabitacionEnum,
+    EstadoParteDiariaEnum,
     EstadoUsuarioEnum,
     RolEnum,
     TipoMovimientoEnum,
@@ -107,6 +109,9 @@ class FakeHabitacionEstablecimiento:
     id_establecimiento: int
     id_tipohabitacion: int
     nro_pieza: str
+    capacidad_maxima: int = 1
+    ocupantes_actuales: int = 0
+    estado: EstadoHabitacionEnum = EstadoHabitacionEnum.LIBRE
     descripcion: str | None = None
     tipo_habitacion: FakeTipoHabitacion | None = None
 
@@ -138,6 +143,8 @@ class FakeParteDiariaDetalle:
     id_habitacionestablecimiento: int | None = None
     id_nacionalidad: int | None = None
     id_profesion: int | None = None
+    registrado_por: int | None = None
+    creado_en: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(slots=True)
@@ -147,7 +154,10 @@ class FakeParteDiaria:
     fecha: date
     sin_movimiento: bool
     registrado_por: int
+    estado: EstadoParteDiariaEnum = EstadoParteDiariaEnum.ENVIADA
+    version: int = 1
     observaciones: str | None = None
+    enviada_en: datetime | None = None
     respaldo: str | None = None
     respaldo_nombre_original: str | None = None
     respaldo_mime_type: str | None = None
@@ -514,7 +524,8 @@ class FakeHabitacionesRepository:
         id_establecimiento: int,
         id_tipohabitacion: int,
         nro_pieza: str,
-        descripcion: str | None,
+        capacidad_maxima: int = 1,
+        descripcion: str | None = None,
     ) -> FakeHabitacionEstablecimiento:
         self._seq_he += 1
         he = FakeHabitacionEstablecimiento(
@@ -522,6 +533,9 @@ class FakeHabitacionesRepository:
             id_establecimiento=id_establecimiento,
             id_tipohabitacion=id_tipohabitacion,
             nro_pieza=nro_pieza.strip(),
+            capacidad_maxima=capacidad_maxima,
+            ocupantes_actuales=0,
+            estado=EstadoHabitacionEnum.LIBRE,
             descripcion=descripcion.strip() if descripcion else None,
             tipo_habitacion=self._cat_repo.get_tipo_habitacion(id_tipohabitacion),
         )
@@ -534,13 +548,15 @@ class FakeHabitacionesRepository:
         id_establecimiento: int,
         id_tipohabitacion: int,
         nros_pieza: list[str],
-        descripcion: str | None,
+        capacidad_maxima: int = 1,
+        descripcion: str | None = None,
     ) -> list[FakeHabitacionEstablecimiento]:
         return [
             self.create_habitacion_establecimiento(
                 id_establecimiento=id_establecimiento,
                 id_tipohabitacion=id_tipohabitacion,
                 nro_pieza=nro,
+                capacidad_maxima=capacidad_maxima,
                 descripcion=descripcion,
             )
             for nro in nros_pieza
@@ -557,12 +573,12 @@ class FakeHabitacionesRepository:
         self.hab_est.pop(hab_est.id, None)
 
     def list_by_establecimiento(
-        self, id_establecimiento: int
+        self, id_establecimiento: int, *, estado: EstadoHabitacionEnum | None = None
     ) -> list[FakeHabitacionEstablecimiento]:
-        return sorted(
-            [he for he in self.hab_est.values() if he.id_establecimiento == id_establecimiento],
-            key=lambda x: (x.nro_pieza, x.id),
-        )
+        res = [he for he in self.hab_est.values() if he.id_establecimiento == id_establecimiento]
+        if estado is not None:
+            res = [he for he in res if he.estado == estado]
+        return sorted(res, key=lambda x: (x.nro_pieza, x.id))
 
 
 class FakeDependientesRepository:
@@ -676,6 +692,19 @@ class FakePartesDiariasRepository:
                 return p
         return None
 
+    def get_latest_parte(
+        self, id_establecimiento: int, *, solo_enviadas: bool = False
+    ) -> FakeParteDiaria | None:
+        partes_est = [
+            p
+            for p in self.partes.values()
+            if p.id_establecimiento == id_establecimiento
+            and (not solo_enviadas or p.estado == EstadoParteDiariaEnum.ENVIADA)
+        ]
+        if not partes_est:
+            return None
+        return max(partes_est, key=lambda p: (p.fecha, p.id))
+
     def exists_respaldo_sha256(self, sha256: str) -> bool:
         return any(p.respaldo_sha256 == sha256 for p in self.partes.values())
 
@@ -688,6 +717,8 @@ class FakePartesDiariasRepository:
         observaciones: str | None,
         registrado_por: int,
         detalles_data: list[dict[str, Any]],
+        estado: EstadoParteDiariaEnum = EstadoParteDiariaEnum.ENVIADA,
+        enviada_en: datetime | None = None,
     ) -> FakeParteDiaria:
         self._seq_p += 1
         detalles: list[FakeParteDiariaDetalle] = []
@@ -704,13 +735,42 @@ class FakePartesDiariasRepository:
             id=self._seq_p,
             id_establecimiento=id_establecimiento,
             fecha=fecha,
+            estado=estado,
+            version=1,
             sin_movimiento=sin_movimiento,
             observaciones=observaciones,
+            enviada_en=enviada_en,
             registrado_por=registrado_por,
             detalles=detalles,
         )
         self.partes[p.id] = p
         return p
+
+    def add_detalle(
+        self, *, parte: FakeParteDiaria, detalle_data: dict[str, Any]
+    ) -> FakeParteDiaria:
+        self._seq_d += 1
+        parte.detalles.append(
+            FakeParteDiariaDetalle(
+                id=self._seq_d,
+                id_partediaria=parte.id,
+                **detalle_data,
+            )
+        )
+        parte.version += 1
+        parte.actualizado_en = datetime.now(UTC)
+        self.partes[parte.id] = parte
+        return parte
+
+    def remove_detalle(self, *, parte: FakeParteDiaria, detalle_id: int) -> bool:
+        idx = next((i for i, d in enumerate(parte.detalles) if d.id == detalle_id), None)
+        if idx is None:
+            return False
+        parte.detalles.pop(idx)
+        parte.version += 1
+        parte.actualizado_en = datetime.now(UTC)
+        self.partes[parte.id] = parte
+        return True
 
     def save_parte(self, parte: FakeParteDiaria) -> FakeParteDiaria:
         parte.actualizado_en = datetime.now(UTC)
@@ -723,6 +783,7 @@ class FakePartesDiariasRepository:
         establecimiento_ids: list[int] | None = None,
         fecha: date | None = None,
         sin_movimiento: bool | None = None,
+        estado: EstadoParteDiariaEnum | None = None,
     ) -> list[FakeParteDiaria]:
         res = list(self.partes.values())
         if establecimiento_ids is not None:
@@ -732,4 +793,6 @@ class FakePartesDiariasRepository:
             res = [p for p in res if p.fecha == fecha]
         if sin_movimiento is not None:
             res = [p for p in res if p.sin_movimiento == sin_movimiento]
+        if estado is not None:
+            res = [p for p in res if p.estado == estado]
         return res
