@@ -21,6 +21,7 @@ from app.core.database import get_session_factory
 from app.seeds.run_seeds import run_all_seeds
 
 ALL_TABLES: tuple[str, ...] = (
+    "estadisticas_hoteleras",
     "partes_diarias_detalle",
     "partes_diarias",
     "habitaciones_establecimiento",
@@ -38,6 +39,7 @@ ALL_TABLES: tuple[str, ...] = (
 )
 
 OPERATIONAL_TABLES: tuple[str, ...] = (
+    "estadisticas_hoteleras",
     "partes_diarias_detalle",
     "partes_diarias",
     "habitaciones_establecimiento",

@@ -10,6 +10,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.catalogos.router import router as catalogos_router
 from app.modules.dependientes.router import router as dependientes_router
 from app.modules.establecimientos.router import router as establecimientos_router
+from app.modules.estadisticas_hoteleras.router import router as estadisticas_router
 from app.modules.habitaciones.router import router as habitaciones_router
 from app.modules.partes_diarias.router import router as partes_diarias_router
 from app.modules.solicitudes.router import router as solicitudes_router
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(habitaciones_router, prefix=prefix)
     app.include_router(dependientes_router, prefix=prefix)
     app.include_router(partes_diarias_router, prefix=prefix)
+    app.include_router(estadisticas_router, prefix=prefix)
 
     @app.get("/health", tags=["Sistema"], summary="Estado de salud del servicio")
     def health_check() -> dict[str, str]:

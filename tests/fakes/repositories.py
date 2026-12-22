@@ -170,6 +170,36 @@ class FakeParteDiaria:
     detalles: list[FakeParteDiariaDetalle] = field(default_factory=list)
 
 
+@dataclass(slots=True)
+class FakeEstadisticaHotelera:
+    id: int
+    id_establecimiento: int
+    anio: int
+    mes: int
+    ciudad: str
+    empleados_permanentes: int
+    empleados_eventuales: int
+    total_empleados: int
+    total_habitaciones: int
+    total_plazas_camas: int
+    total_ingresos_nacionales: int
+    total_permanencias_nacionales: int
+    total_ingresos_extranjeros: int
+    total_permanencias_extranjeros: int
+    datos_calculados: dict[str, Any]
+    registrado_por: int
+    observaciones: str | None = None
+    respaldo: str | None = None
+    respaldo_nombre_original: str | None = None
+    respaldo_mime_type: str | None = None
+    respaldo_tamano_bytes: int | None = None
+    respaldo_sha256: str | None = None
+    respaldo_hmac: str | None = None
+    respaldo_metadatos: dict[str, Any] | None = None
+    creado_en: datetime = field(default_factory=lambda: datetime.now(UTC))
+    actualizado_en: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
 class FakeAuditoriaRepository:
     __slots__ = ("eventos", "_seq")
 
@@ -796,3 +826,57 @@ class FakePartesDiariasRepository:
         if estado is not None:
             res = [p for p in res if p.estado == estado]
         return res
+
+
+class FakeEstadisticasRepository:
+    __slots__ = ("items", "_seq")
+
+    def __init__(self) -> None:
+        self.items: dict[int, FakeEstadisticaHotelera] = {}
+        self._seq = 0
+
+    def get_by_id(self, estadistica_id: int) -> FakeEstadisticaHotelera | None:
+        return self.items.get(estadistica_id)
+
+    def get_by_establecimiento_y_periodo(
+        self, *, id_establecimiento: int, anio: int, mes: int
+    ) -> FakeEstadisticaHotelera | None:
+        for item in self.items.values():
+            if (
+                item.id_establecimiento == id_establecimiento
+                and item.anio == anio
+                and item.mes == mes
+            ):
+                return item
+        return None
+
+    def exists_respaldo_sha256(self, sha256: str) -> bool:
+        return any(item.respaldo_sha256 == sha256 for item in self.items.values())
+
+    def create_estadistica(self, **kwargs: Any) -> FakeEstadisticaHotelera:
+        self._seq += 1
+        item = FakeEstadisticaHotelera(id=self._seq, **kwargs)
+        self.items[item.id] = item
+        return item
+
+    def save_estadistica(self, estadistica: FakeEstadisticaHotelera) -> FakeEstadisticaHotelera:
+        estadistica.actualizado_en = datetime.now(UTC)
+        self.items[estadistica.id] = estadistica
+        return estadistica
+
+    def list_estadisticas(
+        self,
+        *,
+        establecimiento_ids: list[int] | None = None,
+        anio: int | None = None,
+        mes: int | None = None,
+    ) -> list[FakeEstadisticaHotelera]:
+        res = list(self.items.values())
+        if establecimiento_ids is not None:
+            allowed = set(establecimiento_ids)
+            res = [i for i in res if i.id_establecimiento in allowed]
+        if anio is not None:
+            res = [i for i in res if i.anio == anio]
+        if mes is not None:
+            res = [i for i in res if i.mes == mes]
+        return sorted(res, key=lambda i: (i.anio, i.mes, i.id), reverse=True)

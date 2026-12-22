@@ -20,6 +20,7 @@ from app.modules.catalogos.models import (  # noqa: F401
 )
 from app.modules.dependientes.models import Dependiente  # noqa: F401
 from app.modules.establecimientos.models import Establecimiento, GerentePropietario  # noqa: F401
+from app.modules.estadisticas_hoteleras.models import EstadisticaHotelera  # noqa: F401
 from app.modules.habitaciones.models import HabitacionEstablecimiento  # noqa: F401
 from app.modules.partes_diarias.models import ParteDiaria, ParteDiariaDetalle  # noqa: F401
 

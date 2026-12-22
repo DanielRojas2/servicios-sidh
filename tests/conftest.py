@@ -16,6 +16,7 @@ from app.modules.auth.router import get_auditoria_repository
 from app.modules.catalogos.router import get_catalogos_repository
 from app.modules.dependientes.router import get_dependientes_repository
 from app.modules.establecimientos.router import get_establecimientos_repository
+from app.modules.estadisticas_hoteleras.router import get_estadisticas_repository
 from app.modules.habitaciones.router import get_habitaciones_repository
 from app.modules.partes_diarias.router import (
     get_file_storage,
@@ -27,6 +28,7 @@ from tests.fakes.repositories import (
     FakeCatalogosRepository,
     FakeDependientesRepository,
     FakeEstablecimientosRepository,
+    FakeEstadisticasRepository,
     FakeFileStorage,
     FakeHabitacionesRepository,
     FakePartesDiariasRepository,
@@ -46,6 +48,7 @@ class FakeContainer:
     habitaciones: FakeHabitacionesRepository
     dependientes: FakeDependientesRepository
     partes: FakePartesDiariasRepository
+    estadisticas: FakeEstadisticasRepository
     storage: FakeFileStorage
     cache: InMemoryTTLCache
 
@@ -61,6 +64,7 @@ def fakes() -> FakeContainer:
         habitaciones=FakeHabitacionesRepository(cat),
         dependientes=FakeDependientesRepository(),
         partes=FakePartesDiariasRepository(),
+        estadisticas=FakeEstadisticasRepository(),
         storage=FakeFileStorage(),
         cache=InMemoryTTLCache(max_entries=64),
     )
@@ -88,6 +92,7 @@ def client(
     app.dependency_overrides[get_habitaciones_repository] = lambda: fakes.habitaciones
     app.dependency_overrides[get_dependientes_repository] = lambda: fakes.dependientes
     app.dependency_overrides[get_partes_diarias_repository] = lambda: fakes.partes
+    app.dependency_overrides[get_estadisticas_repository] = lambda: fakes.estadisticas
     app.dependency_overrides[get_file_storage] = lambda: fakes.storage
     app.dependency_overrides[get_draft_cache] = lambda: fakes.cache
 
