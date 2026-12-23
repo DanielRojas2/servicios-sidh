@@ -215,6 +215,17 @@ curl -fsS http://127.0.0.1:8000/health
 
 ---
 
+## CI/CD con GitHub Actions y Docker
+
+El workflow [ci-cd.yml](.github/workflows/ci-cd.yml) se ejecuta en cada `push` y `pull_request` hacia `main` y `develop`:
+
+1. **`lint-and-security`**: verifica que `.env` no esté versionado en Git y ejecuta `ruff check` (incluyendo reglas de seguridad) y `ruff format --check`.
+2. **`unit-tests`**: ejecuta toda la suite `pytest -v` usando Fakes y Mocks en memoria (sin BD).
+3. **`migrations-and-seeds`**: levanta PostgreSQL 16 efímero, aplica `alembic upgrade head`, verifica sincronía con `alembic check`, ejecuta `run_seeds` dos veces (idempotencia) y prueba `reset_db --yes`.
+4. **`build-and-publish` y `deploy-production`** *(solo en `push` a `main`, entorno `production`)*: construye la imagen con [Dockerfile](Dockerfile) (usuario no-root `sidh` + `HEALTHCHECK`), la publica en **GitHub Container Registry (GHCR)** y, si se configuran los secretos `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` y `DEPLOY_PATH` en el entorno `production` de GitHub, despliega automáticamente vía SSH.
+
+---
+
 ## Resumen de Endpoints (`/api/v1`)
 
 - **Sistema**: `GET /health`
